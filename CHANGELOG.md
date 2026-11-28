@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A dispersive material no longer settles to a flat orange-brown (lene/optix-jni#126). Each ray of
+  a dispersive material carries one wavelength and is multiplied by that wavelength's colour, and
+  those colours have to average to white over the visible range. They averaged to (1.76, 0.95,
+  0.70), and a ray that entered and left a solid was multiplied by its wavelength's colour twice,
+  once at each interface, which does not average to white either. Each channel of the wavelength
+  colour is now divided by its mean over [380, 730] nm, so the mean is (1, 1, 1) and the
+  wavelength-to-wavelength differences, the colour fringes, are unchanged. The first dispersive
+  refraction on a path applies the colour, once. A dispersive glass sphere in front of a grey
+  background rendered at 2.7 times the red and 1.3 times the blue of the same sphere in plain
+  glass after 32 accumulated frames; it is now within 2 % in every channel. The renderer still
+  clamps each colour to 8 bits, and the colour of a single wavelength peaks at about 8 times its
+  mean, so in a very bright region the clamp takes some of the colour back.
+
 ## [0.5.8] - 2026-11-20
 
 ### Fixed

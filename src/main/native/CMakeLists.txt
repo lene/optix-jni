@@ -320,6 +320,7 @@ if(BUILD_OPTIX_TESTS)
         tests/VectorMathTest.cpp  # reflect() formula, host-testable (Sprint 36 H3.2)
         tests/EnvMapMappingTest.cpp  # env-map uv <-> direction shared by background and IBL (optix-jni#112)
         tests/TraceDepthPackingTest.cpp  # payload 3 layout: bounce, nesting, ray weight (optix-jni#118), host-testable
+        tests/SpectralColorTest.cpp  # mean of the hero-wavelength tint is white (optix-jni#126), host-testable
         tests/LaunchFailureFormatTest.cpp  # launch-failure messages, host-testable
         tests/ContextLostTest.cpp  # sticky CUDA error latch (optix-jni#73), host-testable
         tests/AllocationFaultsTest.cpp  # allocation fault-injection counter, host-testable

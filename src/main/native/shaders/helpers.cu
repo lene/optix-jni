@@ -1,4 +1,5 @@
 #include "../include/EnvMapMapping.h"
+#include "../include/SpectralColor.h"
 #include "../include/TraceDepthPacking.h"
 
 // Beer-Lambert Law: I(d) = I₀ · exp(-α · d)
@@ -988,61 +989,9 @@ __device__ float3 calculateLighting(
 
 //==============================================================================
 // Spectral Dispersion — CIE XYZ color matching + Cauchy IOR (Sprint 32)
+// The CIE colour matching and heroWavelengthToRGB live in include/SpectralColor.h, shared
+// with the host tests (optix-jni#126).
 //==============================================================================
-
-// Wyman et al. 2013 analytic CIE 1931 XYZ fitting functions.
-// λ in nm, returns XYZ tristimulus values (normalized so equal-energy white
-// integrates to (1, 1, 1) — the 3× normalization factor used in the hero-
-// wavelength estimator).
-__device__ float3 cieXYZFromWavelength(float lambda_nm) {
-    // Clamp to visible range
-    const float l = lambda_nm < 380.0f ? 380.0f : (lambda_nm > 730.0f ? 730.0f : lambda_nm);
-    // Piecewise Gaussian fits from Wyman et al. (JCGT 2013, Table 1)
-    float x, y, z;
-
-    // X — sum of three Gaussians
-    x = 1.056f * expf(-0.5f * ((l - 599.8f) / 37.9f) * ((l - 599.8f) / 37.9f))
-      + 0.362f * expf(-0.5f * ((l - 442.0f) / 16.0f) * ((l - 442.0f) / 16.0f))
-      - 0.065f * expf(-0.5f * ((l - 501.1f) / 20.4f) * ((l - 501.1f) / 20.4f));
-
-    // Y — sum of two Gaussians
-    y = 0.821f * expf(-0.5f * ((l - 568.8f) / 46.9f) * ((l - 568.8f) / 46.9f))
-      + 0.286f * expf(-0.5f * ((l - 530.9f) / 16.3f) * ((l - 530.9f) / 16.3f));
-
-    // Z — sum of two Gaussians
-    z = 1.217f * expf(-0.5f * ((l - 437.0f) / 11.8f) * ((l - 437.0f) / 11.8f))
-      + 0.681f * expf(-0.5f * ((l - 459.0f) / 26.0f) * ((l - 459.0f) / 26.0f));
-
-    return make_float3(x, y, z);
-}
-
-// XYZ → sRGB linear matrix (sRGB primaries, D65 white point)
-__device__ float3 xyzToSRGB(float3 xyz) {
-    return make_float3(
-         3.2404542f * xyz.x - 1.5371385f * xyz.y - 0.4985314f * xyz.z,
-        -0.9692660f * xyz.x + 1.8760108f * xyz.y + 0.0415560f * xyz.z,
-         0.0556434f * xyz.x - 0.2040259f * xyz.y + 1.0572252f * xyz.z
-    );
-}
-
-/** Hero-wavelength spectral estimator.
-  *  Given a wavelength λ ∈ [380, 730] nm, returns the RGB throughput multiplier
-  *  that carries one wavelength's worth of spectral energy. Multiplied by 3
-  *  (normalization factor) so that equal-energy white integrates to (1,1,1).
-  */
-__device__ float3 heroWavelengthToRGB(float lambda_nm) {
-    const float3 xyz = cieXYZFromWavelength(lambda_nm);
-    const float3 rgb = xyzToSRGB(xyz);
-    // Normalization: one wavelength carries the energy of a 3-component estimator.
-    // Equal-energy white → XYZ sums to ~3.0 → divide by integral over visible
-    // range (~3.0) → factor of 1. But the hero-wavelength estimator needs 3×
-    // because we're replacing 3 RGB channels with 1 wavelength draw.
-    return make_float3(
-        fmaxf(0.0f, rgb.x * 3.0f),
-        fmaxf(0.0f, rgb.y * 3.0f),
-        fmaxf(0.0f, rgb.z * 3.0f)
-    );
-}
 
 //==============================================================================
 // Adaptive Antialiasing Helpers
@@ -1888,6 +1837,17 @@ __device__ void traceReflectedRay(
 }
 
 /**
+ * Whether a ray's wavelength payload still owes its spectral tint.
+ *
+ * The payload carries the hero wavelength in nm. The first dispersive refraction on a path
+ * applies the tint and hands the rays below it the negated wavelength: a negative payload means
+ * "the tint is applied above", and the IOR uses its magnitude. 0 means no wavelength is set.
+ */
+__device__ bool spectralTintPending(float lambda_payload) {
+    return lambda_payload > 0.0f;
+}
+
+/**
  * Trace refracted ray using Snell's law.
  * Returns false if total internal reflection occurs.
  *
@@ -1919,17 +1879,13 @@ __device__ bool traceRefractedRay(
 ) {
     // Compute IOR — with spectral dispersion if cauchy_b != 0
     float n_mat;
-    float lambda_nm = 0.0f;  // Wavelength for spectral tint (in scope for post-trace tint)
-    if (cauchy_b > 0.0f) {
-        lambda_nm = __uint_as_float(optixGetPayload_10());
-        if (lambda_nm > 0.0f) {
-            // Cauchy IOR: n(λ) = A + B/λ² (λ in nm, B in nm²)
-            n_mat = cauchy_a + cauchy_b / (lambda_nm * lambda_nm);
-        } else {
-            // First dispersive hit — wavelength not yet set; use base ior this bounce
-            n_mat = material_ior;
-        }
+    const float lambda_payload = __uint_as_float(optixGetPayload_10());
+    const float lambda_nm = fabsf(lambda_payload);  // sign: see spectralTintPending
+    if (cauchy_b > 0.0f && lambda_nm > 0.0f) {
+        // Cauchy IOR: n(λ) = A + B/λ² (λ in nm, B in nm²)
+        n_mat = cauchy_a + cauchy_b / (lambda_nm * lambda_nm);
     } else {
+        // Not dispersive, or the wavelength is not yet set: use the base ior this bounce
         n_mat = material_ior;
     }
     const float n1 = entering ? 1.0f : n_mat;
@@ -1963,7 +1919,9 @@ __device__ bool traceRefractedRay(
     }
     const float3 refract_origin = hit_point + refract_dir * CONTINUATION_RAY_OFFSET;
     unsigned int next_depth = TraceDepth::child(depth + 1, weight_factor);
-    unsigned int p10 = optixGetPayload_10();  // Pass wavelength through
+    // Pass the wavelength through; once this refraction owns the tint, rays below it do not tint again.
+    const bool tint_here = cauchy_b > 0.0f && spectralTintPending(lambda_payload);
+    unsigned int p10 = __float_as_uint(tint_here ? -lambda_nm : lambda_payload);
     unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
 
     optixTrace(
@@ -1980,10 +1938,11 @@ __device__ bool traceRefractedRay(
         z4, z5, z6, z7, z8, z9, p10
     );
 
-    // Apply hero-wavelength spectral tint to refracted color.
-    // When cauchy_b > 0, the ray's IOR is wavelength-dependent, and we
-    // tint the accumulated refract color by the CIE response for that λ.
-    if (cauchy_b > 0.0f && lambda_nm > 0.0f) {
+    // Apply the hero-wavelength spectral tint to the refracted colour: the CIE response of this
+    // ray's λ, once per path. The first dispersive refraction on the path tints everything
+    // traced below it, which already includes the refraction out of a solid; tinting at both
+    // interfaces squared the tint, and the mean of the squared tint is not white (optix-jni#126).
+    if (tint_here) {
         const float3 tint = heroWavelengthToRGB(lambda_nm);
         refract_r = static_cast<unsigned int>(static_cast<float>(refract_r) * tint.x);
         refract_g = static_cast<unsigned int>(static_cast<float>(refract_g) * tint.y);
