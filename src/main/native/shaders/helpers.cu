@@ -1030,6 +1030,16 @@ __device__ float colorDistance(
 }
 
 /**
+ * The wavelength payload (payload 10) for a ray traced from a closest-hit program that does not
+ * refract: the current ray's wavelength, sign included (SpectralColor.h). Every optixTrace from
+ * a closest-hit program passes all 11 payload values; with fewer, the rest are undefined in the
+ * callee and the ray loses its wavelength.
+ */
+__device__ unsigned int spectralPayloadForChild() {
+    return __float_as_uint(spectralChildPayload(__uint_as_float(optixGetPayload_10()), false));
+}
+
+/**
  * Trace a single ray and return the RGB color.
  *
  * Helper function to trace a ray through the scene and get back the color.
@@ -1039,15 +1049,20 @@ __device__ float colorDistance(
  * @param r Output: red channel (0-255)
  * @param g Output: green channel (0-255)
  * @param b Output: blue channel (0-255)
+ * @param hero_lambda_nm The pixel's hero wavelength (spectralHeroLambda): every sample of a pixel
+ *        carries it, so dispersive glass has its fringes under antialiasing too
  */
 __device__ void traceRay(
     const float3& ray_origin,
     const float3& ray_direction,
     unsigned int& r,
     unsigned int& g,
-    unsigned int& b
+    unsigned int& b,
+    float hero_lambda_nm
 ) {
     unsigned int depth = TraceDepth::primary();
+    unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
+    unsigned int p10 = __float_as_uint(hero_lambda_nm);
     optixTrace(
         params.handle,
         ray_origin,
@@ -1058,7 +1073,8 @@ __device__ void traceRay(
         OptixVisibilityMask(255),
         OPTIX_RAY_FLAG_NONE,
         params.sbt_base_offset + SBTConstants::RAY_TYPE_PRIMARY, SBTConstants::STRIDE_RAY_TYPES, SBTConstants::MISS_PRIMARY,  // ray_type=0 (primary), stride=2, miss_index=0
-        r, g, b, depth
+        r, g, b, depth,
+        z4, z5, z6, z7, z8, z9, p10
     );
 
     // Track AA ray statistics (this function is only called from AA subdivision)
@@ -1096,6 +1112,7 @@ constexpr int AA_STACK_SIZE = 64;
  * @param camera_v Camera up vector
  * @param camera_w Camera forward vector
  * @param ray_origin Camera position
+ * @param hero_lambda_nm The pixel's hero wavelength, carried by every sample ray
  * @param samples Output: 9x3 array of RGB samples (0-255 per channel)
  * @param step Output: grid step size (for subdivision positioning)
  * @return Maximum color difference between adjacent samples [0, 1]
@@ -1108,6 +1125,7 @@ __device__ float sampleGridAndDetectEdges(
     const float3& camera_v,
     const float3& camera_w,
     const float3& ray_origin,
+    float hero_lambda_nm,
     unsigned int samples[9][3],
     float& step
 ) {
@@ -1128,7 +1146,7 @@ __device__ float sampleGridAndDetectEdges(
             const float3 ray_dir = normalize(camera_u * u + camera_v * v + camera_w);
 
             // Trace ray
-            traceRay(ray_origin, ray_dir, samples[idx][0], samples[idx][1], samples[idx][2]);
+            traceRay(ray_origin, ray_dir, samples[idx][0], samples[idx][1], samples[idx][2], hero_lambda_nm);
 
             // Check color difference with neighbors for edge detection
             if (ix > 0) {
@@ -1166,6 +1184,7 @@ __device__ float sampleGridAndDetectEdges(
  * @param camera_v Camera up vector
  * @param camera_w Camera forward vector
  * @param ray_origin Camera position
+ * @param hero_lambda_nm The pixel's hero wavelength, carried by every sample ray
  * @param sum_r Output: accumulated red (will be divided by sample count)
  * @param sum_g Output: accumulated green
  * @param sum_b Output: accumulated blue
@@ -1180,6 +1199,7 @@ __device__ void subdividePixel(
     const float3& camera_v,
     const float3& camera_w,
     const float3& ray_origin,
+    float hero_lambda_nm,
     unsigned long long& sum_r,
     unsigned long long& sum_g,
     unsigned long long& sum_b,
@@ -1205,7 +1225,7 @@ __device__ void subdividePixel(
         float step;
         const float max_diff = sampleGridAndDetectEdges(
             center_u, center_v, half_size,
-            camera_u, camera_v, camera_w, ray_origin,
+            camera_u, camera_v, camera_w, ray_origin, hero_lambda_nm,
             samples, step
         );
 
@@ -1266,6 +1286,8 @@ __device__ bool handleFullyTransparent(
     const float3 continue_origin = hit_point + ray_direction * CONTINUATION_RAY_OFFSET;
     unsigned int continue_r = 0, continue_g = 0, continue_b = 0;
     unsigned int next_depth = TraceDepth::child(depth, weight_factor);  // pass-through: no bounce spent
+    unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
+    unsigned int p10 = spectralPayloadForChild();  // the continuation ray keeps the wavelength
 
     optixTrace(
         params.handle,
@@ -1277,7 +1299,8 @@ __device__ bool handleFullyTransparent(
         OptixVisibilityMask(255),
         OPTIX_RAY_FLAG_NONE,
         params.sbt_base_offset + SBTConstants::RAY_TYPE_PRIMARY, SBTConstants::STRIDE_RAY_TYPES, SBTConstants::MISS_PRIMARY,  // ray_type=0 (primary), stride=2, miss_index=0
-        continue_r, continue_g, continue_b, next_depth
+        continue_r, continue_g, continue_b, next_depth,
+        z4, z5, z6, z7, z8, z9, p10
     );
 
     optixSetPayload_0(continue_r);
@@ -1319,6 +1342,8 @@ __device__ bool traceContinuationRay(
     if (!TraceDepth::canNest()) return false;
     const float3 continue_origin = hit_point + ray_direction * COVERAGE_CONTINUATION_OFFSET;
     unsigned int next_depth = TraceDepth::child(depth, weight_factor);  // pass-through: no bounce spent
+    unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
+    unsigned int p10 = spectralPayloadForChild();
 
     optixTrace(
         params.handle,
@@ -1330,7 +1355,8 @@ __device__ bool traceContinuationRay(
         OptixVisibilityMask(255),
         OPTIX_RAY_FLAG_NONE,
         params.sbt_base_offset + SBTConstants::RAY_TYPE_PRIMARY, SBTConstants::STRIDE_RAY_TYPES, SBTConstants::MISS_PRIMARY,
-        r, g, b, next_depth
+        r, g, b, next_depth,
+        z4, z5, z6, z7, z8, z9, p10
     );
     return true;
 }
@@ -1563,6 +1589,8 @@ __device__ void traceFinalNonRecursiveRay(
     unsigned int final_depth =
         TraceDepth::child(static_cast<unsigned int>(params.max_ray_depth) + 1);
     const float3 final_origin = hit_point + reflect_dir * CONTINUATION_RAY_OFFSET;
+    unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
+    unsigned int p10 = spectralPayloadForChild();
 
     optixTrace(
         params.handle,
@@ -1574,7 +1602,8 @@ __device__ void traceFinalNonRecursiveRay(
         OptixVisibilityMask(255),
         OPTIX_RAY_FLAG_NONE,
         params.sbt_base_offset + SBTConstants::RAY_TYPE_PRIMARY, SBTConstants::STRIDE_RAY_TYPES, SBTConstants::MISS_PRIMARY,  // ray_type=0 (primary), stride=2, miss_index=0
-        final_r, final_g, final_b, final_depth
+        final_r, final_g, final_b, final_depth,
+        z4, z5, z6, z7, z8, z9, p10
     );
 
     optixSetPayload_0(final_r);
@@ -1818,7 +1847,7 @@ __device__ void traceReflectedRay(
     }
     const float3 reflect_origin = hit_point + reflect_dir * CONTINUATION_RAY_OFFSET;
     unsigned int next_depth = TraceDepth::child(depth + 1, weight_factor);
-    unsigned int p10 = optixGetPayload_10();  // Pass wavelength through
+    unsigned int p10 = spectralPayloadForChild();  // Pass wavelength through
     unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
 
     optixTrace(
@@ -1834,17 +1863,6 @@ __device__ void traceReflectedRay(
         reflect_r, reflect_g, reflect_b, next_depth,
         z4, z5, z6, z7, z8, z9, p10
     );
-}
-
-/**
- * Whether a ray's wavelength payload still owes its spectral tint.
- *
- * The payload carries the hero wavelength in nm. The first dispersive refraction on a path
- * applies the tint and hands the rays below it the negated wavelength: a negative payload means
- * "the tint is applied above", and the IOR uses its magnitude. 0 means no wavelength is set.
- */
-__device__ bool spectralTintPending(float lambda_payload) {
-    return lambda_payload > 0.0f;
 }
 
 /**
@@ -1880,7 +1898,7 @@ __device__ bool traceRefractedRay(
     // Compute IOR — with spectral dispersion if cauchy_b != 0
     float n_mat;
     const float lambda_payload = __uint_as_float(optixGetPayload_10());
-    const float lambda_nm = fabsf(lambda_payload);  // sign: see spectralTintPending
+    const float lambda_nm = spectralLambdaNm(lambda_payload);  // 0: no wavelength (SpectralColor.h)
     if (cauchy_b > 0.0f && lambda_nm > 0.0f) {
         // Cauchy IOR: n(λ) = A + B/λ² (λ in nm, B in nm²)
         n_mat = cauchy_a + cauchy_b / (lambda_nm * lambda_nm);
@@ -1920,8 +1938,8 @@ __device__ bool traceRefractedRay(
     const float3 refract_origin = hit_point + refract_dir * CONTINUATION_RAY_OFFSET;
     unsigned int next_depth = TraceDepth::child(depth + 1, weight_factor);
     // Pass the wavelength through; once this refraction owns the tint, rays below it do not tint again.
-    const bool tint_here = cauchy_b > 0.0f && spectralTintPending(lambda_payload);
-    unsigned int p10 = __float_as_uint(tint_here ? -lambda_nm : lambda_payload);
+    const bool tint_here = cauchy_b > 0.0f && spectralTintOwed(lambda_payload);
+    unsigned int p10 = __float_as_uint(spectralChildPayload(lambda_payload, tint_here));
     unsigned int z4 = 0u, z5 = 0u, z6 = 0u, z7 = 0u, z8 = 0u, z9 = 0u;
 
     optixTrace(
@@ -1944,9 +1962,9 @@ __device__ bool traceRefractedRay(
     // interfaces squared the tint, and the mean of the squared tint is not white (optix-jni#126).
     if (tint_here) {
         const float3 tint = heroWavelengthToRGB(lambda_nm);
-        refract_r = static_cast<unsigned int>(static_cast<float>(refract_r) * tint.x);
-        refract_g = static_cast<unsigned int>(static_cast<float>(refract_g) * tint.y);
-        refract_b = static_cast<unsigned int>(static_cast<float>(refract_b) * tint.z);
+        refract_r = static_cast<unsigned int>(static_cast<float>(refract_r) * tint.x + 0.5f);
+        refract_g = static_cast<unsigned int>(static_cast<float>(refract_g) * tint.y + 0.5f);
+        refract_b = static_cast<unsigned int>(static_cast<float>(refract_b) * tint.z + 0.5f);
     }
 
     return true;

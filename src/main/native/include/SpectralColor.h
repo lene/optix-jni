@@ -17,6 +17,9 @@
 static constexpr float kSpectralMinNm = 380.0f;
 static constexpr float kSpectralMaxNm = 730.0f;
 
+// Number of 1 nm bins the camera path draws its wavelength from; see spectralHeroLambda.
+static constexpr unsigned int kSpectralBinCount = 350u;
+
 // Wyman et al. 2013 analytic CIE 1931 XYZ fitting functions.
 // lambda in nm, returns XYZ tristimulus values (Wyman et al., JCGT 2013, Table 1).
 __host__ __device__ inline float3 cieXYZFromWavelength(float lambda_nm) {
@@ -73,6 +76,51 @@ __host__ __device__ inline float3 heroWavelengthToRGB(float lambda_nm) {
         fmaxf(0.0f, rgb.y * 3.0f) / kSpectralMeanG,
         fmaxf(0.0f, rgb.z * 3.0f) / kSpectralMeanB
     );
+}
+
+//------------------------------------------------------------------------------
+// The wavelength payload of a ray (payload 10)
+//
+// A ray carries its hero wavelength in nm as one float. The sign is a flag: positive means the
+// ray's path still owes its spectral tint, negative means a refraction above it already applies
+// the tint. 0 means no wavelength. The first dispersive refraction on a path applies the tint
+// and hands the rays below it the negated wavelength (the tint is applied once per path: at
+// both interfaces of a solid it would be squared, optix-jni#126). The payload can also hold
+// garbage: rays traced with fewer payload values than the pipeline has leave the rest
+// undefined. Only values whose magnitude is a visible wavelength are read as one.
+//------------------------------------------------------------------------------
+
+// The wavelength in nm a payload carries, or 0 when it carries none: zero, NaN, or a magnitude
+// outside [380, 730] nm.
+__host__ __device__ inline float spectralLambdaNm(float payload) {
+    const float magnitude = fabsf(payload);
+    return (magnitude >= kSpectralMinNm && magnitude <= kSpectralMaxNm) ? magnitude : 0.0f;
+}
+
+// True when the payload carries a wavelength whose tint no refraction above has applied yet.
+__host__ __device__ inline bool spectralTintOwed(float payload) {
+    return payload > 0.0f && spectralLambdaNm(payload) > 0.0f;
+}
+
+// The payload for rays below the refraction that applies the tint: the same wavelength, flagged.
+// Marking twice changes nothing; a payload without a wavelength stays 0.
+__host__ __device__ inline float spectralMarkTinted(float payload) {
+    return -spectralLambdaNm(payload);
+}
+
+// The payload a refraction hands to the ray it traces: marked when this refraction applies the
+// tint, else the wavelength unchanged; a payload without a wavelength becomes a clean 0.
+__host__ __device__ inline float spectralChildPayload(float payload, bool tint_applied_here) {
+    const float lambda = spectralLambdaNm(payload);
+    return (tint_applied_here || payload < 0.0f) ? -lambda : lambda;
+}
+
+// The camera path's wavelength for a pixel hash: the middle of one of 350 one-nm bins over
+// [380, 730] nm. Bin midpoints average to the range's middle, so the mean tint matches the photon
+// path's continuous uniform draw (a draw on the 351 integer wavelengths 380..730 weighs the two
+// end points fully and is 0.3 % off).
+__host__ __device__ inline float spectralHeroLambda(unsigned int pixel_hash) {
+    return kSpectralMinNm + 0.5f + static_cast<float>(pixel_hash % kSpectralBinCount);
 }
 
 #endif  // SPECTRAL_COLOR_H
