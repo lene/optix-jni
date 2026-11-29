@@ -5,7 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.9] - 2026-11-29
+
+### Changed
+
+- MiMa compares the build against the last release before its own version (the highest version
+  tag other than the one being built), not a fixed 0.4.11 (lene/menger-common#32).
 
 ### Fixed
 
@@ -1191,6 +1196,7 @@ correlation with the reference rose from 0.11 (broken) to 0.86 (> 0.8 target).
 - Initial public release as standalone GPU ray tracing library (Sprint 25/26)
 - Zero Menger-specific types — general-purpose OptiX JNI bindings
 
+[0.5.9]: https://github.com/lene/optix-jni/compare/0.5.8...0.5.9
 [0.5.8]: https://github.com/lene/optix-jni/compare/0.5.7...0.5.8
 [0.5.7]: https://github.com/lene/optix-jni/compare/0.5.6...0.5.7
 [0.5.6]: https://github.com/lene/optix-jni/compare/0.5.5...0.5.6
