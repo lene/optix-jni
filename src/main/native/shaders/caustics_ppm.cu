@@ -1105,7 +1105,7 @@ extern "C" __global__ void __closesthit__photon() {
         const unsigned int disp_id = optixGetInstanceId();
         const float cauchy_b = params.instance_materials[disp_id].cauchy_b;
         if (cauchy_b > 0.0f) {
-            const float lambda = __uint_as_float(optixGetPayload_10());
+            const float lambda = spectralLambdaNm(__uint_as_float(optixGetPayload_10()));
             if (lambda > 0.0f) {
                 const float cauchy_a = params.instance_materials[disp_id].cauchy_a;
                 ior_material = cauchy_a + cauchy_b / (lambda * lambda);
@@ -1277,7 +1277,7 @@ extern "C" __global__ void __miss__photon() {
     // colours. Non-dispersive photons deposit their untinted flux unchanged.
     float3 dep_flux = flux;
     if (disp_bit != 0u) {
-        const float lambda = __uint_as_float(optixGetPayload_10());
+        const float lambda = spectralLambdaNm(__uint_as_float(optixGetPayload_10()));
         const float3 tint = heroWavelengthToRGB(lambda);
         dep_flux = make_float3(flux.x * tint.x, flux.y * tint.y, flux.z * tint.z);
     }

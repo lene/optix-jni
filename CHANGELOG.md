@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.9] - 2026-11-29
+
+### Changed
+
+- MiMa compares the build against the last release before its own version (the highest version
+  tag other than the one being built), not a fixed 0.4.11 (lene/menger-common#32).
+
+### Fixed
+
+- A dispersive material no longer settles to a flat orange-brown (lene/optix-jni#126). Each ray of
+  a dispersive material carries one wavelength and is multiplied by that wavelength's colour, and
+  those colours have to average to white over the visible range. They averaged to (1.76, 0.95,
+  0.70), and a ray that entered and left a solid was multiplied by its wavelength's colour twice,
+  once at each interface, which does not average to white either. Each channel of the wavelength
+  colour is now divided by its mean over [380, 730] nm, so the mean is (1, 1, 1) and the
+  wavelength-to-wavelength differences, the colour fringes, are unchanged. The first dispersive
+  refraction on a path applies the colour, once. A dispersive glass sphere in front of a grey
+  background rendered at 2.7 times the red and 1.3 times the blue of the same sphere in plain
+  glass after 32 accumulated frames; it is now within 1 % in every channel.
+  Limit: the renderer clamps each colour to 8 bits, and the colour of a single wavelength peaks at
+  about 8 times its mean, so the mean is white only on a dim background. The share of the mean
+  that survives the clamp, per channel (red, green, blue), by the brightness of what the glass
+  refracts (linear grey): 0.12: 1.00, 1.00, 1.00; 0.30: 0.93, 0.89, 0.70; 0.60: 0.61, 0.57, 0.43;
+  0.90: 0.45, 0.41, 0.31; 1.00: 0.42, 0.38, 0.28. In front of a bright background a dispersive
+  sphere is still 40 to 60 % too dark and shifted towards orange. Antialiasing sample rays, the
+  continuation rays through fully transparent surfaces and through coverage-transparent
+  surfaces, and the final bailout ray now carry the pixel's wavelength (they traced with fewer
+  payload values than the pipeline has, and lost it), the camera path draws its wavelengths at
+  the middle of 350 one-nanometre bins so that it averages to white as exactly as the photon
+  path, and the tinted colour is rounded, not truncated, to the 8-bit level.
+
 ## [0.5.8] - 2026-11-20
 
 ### Fixed
@@ -1165,6 +1196,7 @@ correlation with the reference rose from 0.11 (broken) to 0.86 (> 0.8 target).
 - Initial public release as standalone GPU ray tracing library (Sprint 25/26)
 - Zero Menger-specific types — general-purpose OptiX JNI bindings
 
+[0.5.9]: https://github.com/lene/optix-jni/compare/0.5.8...0.5.9
 [0.5.8]: https://github.com/lene/optix-jni/compare/0.5.7...0.5.8
 [0.5.7]: https://github.com/lene/optix-jni/compare/0.5.6...0.5.7
 [0.5.6]: https://github.com/lene/optix-jni/compare/0.5.5...0.5.6

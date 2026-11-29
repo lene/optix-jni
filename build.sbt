@@ -1,7 +1,7 @@
 import com.github.sbt.jni.build.CMakeWithoutVersionBug
 
 name := "optix-jni"
-version := "0.5.8"
+version := "0.5.9"
 scalaVersion := "3.8.3"
 
 enablePlugins(JniNative, JniJavah)
@@ -218,25 +218,21 @@ libraryDependencies ++= Seq(
 // is a filter here with its reason, and the CHANGELOG lists it.
 import com.typesafe.tools.mima.core._
 enablePlugins(MimaPlugin)
-mimaPreviousArtifacts := Set(
-  "io.github.lene" % "optix-jni" % "0.4.11"
-)
+// The previous release is the highest version tag other than the version being built (its tag can
+// exist before its publish finishes), so it cannot go stale: a fixed version said 0.4.11
+// while 0.5.7 was out (menger-common#32 found it). Without tags (a shallow clone) the set is empty
+// and scripts/suites/mima.sh refuses to run.
+mimaPreviousArtifacts := {
+  val tags = scala.util.Try(
+    scala.sys.process.Process(Seq("git", "tag", "--list", "[0-9]*.[0-9]*.[0-9]*", "--sort=-v:refname")).!!
+  ).getOrElse("")
+  tags.linesIterator.filterNot(_ == version.value).toList.headOption.map(organization.value % name.value % _).toSet
+}
 // The compiled classes, not the jar: packageBin builds the native library, which a CI runner
 // without CUDA and the JDK headers cannot (the hosted `mima` job failed on a missing jni.h).
 mimaCurrentClassfiles := {
   (Compile / compile).value
   (Compile / classDirectory).value
 }
-mimaBinaryIssueFilters ++= Seq(
-  // optix-jni#72: NativeOptiXApi takes and returns typed AutoCloseable handles instead of raw
-  // Long, and close() replaces the destroy* methods (all 16 problems are in this class).
-  // Remove when mimaPreviousArtifacts moves to the release that contains it.
-  ProblemFilters.exclude[Problem]("io.github.lene.optix.api.NativeOptiXApi.*"),
-  // menger#110/#103: a per-instance update returns Unit and throws for an unknown id; it returned
-  // -1, which callers ignored. (InstanceId/MeshSlot/TextureIndex are opaque Ints: no binary change.)
-  ProblemFilters.exclude[IncompatibleResultTypeProblem]("io.github.lene.optix.OptiXRenderer.setInstanceMaterial"),
-  ProblemFilters.exclude[IncompatibleResultTypeProblem]("io.github.lene.optix.OptiXRenderer.setInstanceTransform"),
-  ProblemFilters.exclude[IncompatibleResultTypeProblem]("io.github.lene.optix.OptiXRenderer.setInstanceCoverage"),
-  ProblemFilters.exclude[IncompatibleResultTypeProblem]("io.github.lene.optix.OptiXRenderer.setInstanceVisible"),
-  ProblemFilters.exclude[IncompatibleResultTypeProblem]("io.github.lene.optix.OptiXRenderer.updateCustomGeometryInstanceData"),
-)
+// No filters: the current tree is compatible with the last release. An intentional break gets a
+// ProblemFilters.exclude here with its reason, removed again once the previous release contains it.

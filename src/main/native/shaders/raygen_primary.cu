@@ -52,6 +52,11 @@ extern "C" __global__ void __raygen__rg() {
     const float3 camera_v = make_float3(raygen_data->camera_v[0], raygen_data->camera_v[1], raygen_data->camera_v[2]);
     const float3 camera_w = make_float3(raygen_data->camera_w[0], raygen_data->camera_w[1], raygen_data->camera_w[2]);
 
+    // Draw the pixel's hero wavelength for spectral dispersion: stratified per pixel and per
+    // accumulation frame, one of 350 one-nm bins (bin midpoints: see spectralHeroLambda).
+    const unsigned int pixel_hash = idx.x * 1973u + idx.y * 9277u + params.frame_seed_offset * 26699u;
+    const float hero_lambda = spectralHeroLambda(pixel_hash);
+
     unsigned int r, g, b;
     unsigned int albedo_r = 0;
     unsigned int albedo_g = 0;
@@ -73,7 +78,7 @@ extern "C" __global__ void __raygen__rg() {
         // Start recursive subdivision at depth 0
         subdividePixel(
             u, v, pixel_half_size, 0,
-            camera_u, camera_v, camera_w, ray_origin,
+            camera_u, camera_v, camera_w, ray_origin, hero_lambda,
             sum_r, sum_g, sum_b, sample_count
         );
 
@@ -100,11 +105,6 @@ extern "C" __global__ void __raygen__rg() {
         // Trace ray
         unsigned int p3 = TraceDepth::primary();  // bounce depth 0, nesting 1
 
-        // Draw hero wavelength λ ∈ [380, 730] nm for spectral dispersion.
-        // Stratified per pixel + per accumulation frame.
-        // λ = 380 + (hash mod 351) → 1 nm bins across visible range.
-        unsigned int pixel_hash = idx.x * 1973u + idx.y * 9277u + params.frame_seed_offset * 26699u;
-        float hero_lambda = 380.0f + static_cast<float>(pixel_hash % 351u);
         unsigned int p10 = __float_as_uint(hero_lambda);
         optixTrace(
             params.handle,
