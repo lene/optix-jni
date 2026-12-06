@@ -7,6 +7,7 @@
 #include "include/AllocationFaults.h"
 #include <iostream>
 #include "include/OptixLogging.h"
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -782,9 +783,12 @@ JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_setCausticsIntens
                 intensity <= jni_checks::kMaxCausticsIntensity) {  // false for NaN as well
                 wrapper->setCausticsIntensity(intensity);
             } else {
+                // %g, not std::to_string: a subnormal would print as 0.000000.
+                char got[32];
+                std::snprintf(got, sizeof(got), "%g", static_cast<double>(intensity));
                 jni_checks::throwIllegalArgument(env, "caustics intensity must be in (0, " +
                     std::to_string(static_cast<int>(jni_checks::kMaxCausticsIntensity)) +
-                    "], got " + std::to_string(intensity));
+                    "], got " + got);
             }
         }
     } catch (const std::exception& e) {

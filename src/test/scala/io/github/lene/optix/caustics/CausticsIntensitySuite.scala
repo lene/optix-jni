@@ -130,16 +130,39 @@ class CausticsIntensitySuite extends AnyFlatSpec with Matchers with RendererFixt
   // against 1,183,362 levels), so the band is 0.8 to 1.25.
   private val denoisedShareBand = (0.8, 1.25)
 
-  it should "keep the caustic, and its intensity, when denoising is on (optix-jni#140)" in:
+  private def differingBytes(a: Array[Byte], b: Array[Byte]): Int =
+    a.indices.count(i => a(i) != b(i))
+
+  /** The caustic's light with denoising on and `frames` accumulated frames, as a share of the
+    * light without the denoiser, after proving that the denoiser ran: with it on, the image
+    * without caustic light (intensity at the negligible value, so no caustic is in it to be
+    * compared) differs from the one without it. If the denoiser cannot be created the renderer
+    * falls back to the plain path silently, and a share of 1 would prove nothing. */
+  private def denoisedShare(frames: Int): Double =
+    val plainNone = renderAt(negligibleIntensity)
     val plain = causticLevels()
+    renderer.setAccumulationFrames(frames)
     renderer.setDenoisingEnabled(true)
+    renderer.isDenoisingEnabled shouldBe true
+    val denoisedNone = renderAt(negligibleIntensity)
+    val changed = differingBytes(plainNone, denoisedNone)
+    withClue("the denoiser did not run: the render with denoising on equals the one without. ") {
+      changed should be > 1000
+    }
     val denoised = causticLevels()
-    val share = denoised.toDouble / plain
-    info(f"caustic light: $plain levels without the denoiser, $denoised with it, share $share%.3f")
     withClue("the denoised render shows no caustic: the denoise path dropped what the caustic pass added. ") {
       denoised should be > 0L
     }
-    share should (be >= denoisedShareBand._1 and be <= denoisedShareBand._2)
+    val share = denoised.toDouble / plain
+    info(f"$frames frame(s): caustic light $plain levels without the denoiser, $denoised with it, " +
+      f"share $share%.3f; the denoiser changed $changed bytes elsewhere")
+    share
+
+  it should "keep the caustic, and its intensity, when denoising is on (optix-jni#140)" in:
+    denoisedShare(frames = 1) should (be >= denoisedShareBand._1 and be <= denoisedShareBand._2)
+
+  it should "keep the caustic when denoising accumulated frames (optix-jni#140)" in:
+    denoisedShare(frames = 4) should (be >= denoisedShareBand._1 and be <= denoisedShareBand._2)
 
   it should "survive every change of the caustics configuration" in:
     renderer.setCausticsIntensity(2.0f)
