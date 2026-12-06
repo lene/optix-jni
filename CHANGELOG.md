@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bit-identical to before. It is a setting of its own, kept across `setCaustics`, `disableCaustics`
   and `setCausticsConfig`, and forgotten, like every setting, by `reinitialize`. A binary-compatible
   addition: `CausticsConfig` in menger-common is unchanged.
+- `OptiXRenderer.addNestedInstance(nodes, root, transform, material, textureIndex)`: a nested
+  instance acceleration structure built from a DAG of distinct nodes, added as one top-level
+  instance (lene/menger#210). A node is a `NestedNode.Leaf` (any uploaded mesh, so leaves may
+  differ) or a `NestedNode.Inner` with one transform per child; nodes come children first. Each
+  distinct node is built once, so a DAG with 42 nodes per level costs 42 sub-IASes per level, not
+  20^level. The root may be 14 layers deep, like
+  a recursive sponge's level. An invalid DAG is an `IllegalArgumentException` naming the problem.
+  Binary compatible: new methods and types only; `addRecursiveIASSpongeInstance` is unchanged.
 
 ### Fixed
 

@@ -143,6 +143,40 @@ finally
   renderer.dispose()
 ```
 
+### Nested instances from a DAG
+
+`addRecursiveIASSpongeInstance` points all 20 children of a level at one shared child.
+`addNestedInstance` builds a nested instance acceleration structure (IAS) from a DAG of distinct
+nodes and adds its root as one top-level instance. A node is a `Leaf` (a mesh from
+`addTriangleMesh`; leaves may use different meshes) or an `Inner` node (one 12-float row-major
+4x3 transform per child). Nodes come children first: a child's index is smaller than its parent's,
+so the graph cannot have a cycle. Each distinct node is built once, bottom-up, however many parents
+share it: a DAG with 42 nodes per level costs 42 sub-IASes per level, not 20^level.
+
+```scala
+import io.github.lene.optix.{Material, NestedChild, NestedNode}
+import menger.common.Color
+
+def at(x: Float) = Array(1f, 0f, 0f, x, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f)
+
+val full = renderer.addTriangleMesh(unitCube)           // two different leaf meshes
+val topOnly = renderer.addTriangleMesh(unitCubeTopFace)
+val nodes = Array[NestedNode](
+  NestedNode.Leaf(full),                                // 0
+  NestedNode.Leaf(topOnly),                             // 1
+  NestedNode.Inner(Array(NestedChild(0, at(-1f)), NestedChild(1, at(1f))))  // 2
+)
+val id = renderer.addNestedInstance(nodes, root = 2, transform = at(0f),
+  material = Material(Color(1f, 0.5f, 0.2f, 1f), ior = 1.0f))
+```
+
+The root must be an inner node at most 14 layers deep (the pipeline's traversal depth of 16 less
+the top-level IAS and the mesh GAS: the limit of a recursive sponge's level). Invalid input
+(a child that is not before its parent, an inner node without children, a transform that is not
+12 finite floats, a mesh that was not uploaded) is an `IllegalArgumentException`. The whole DAG is
+one instance with one `Material`: a hit on any leaf is shaded with it, and the vertices of the
+hit leaf's own mesh. The sub-IASes are built during the next render.
+
 ### Alpha convention
 
 `alpha = 0.0` → fully transparent. `alpha = 1.0` → fully opaque.

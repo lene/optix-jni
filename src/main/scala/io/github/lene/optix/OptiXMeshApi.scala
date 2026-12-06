@@ -271,6 +271,64 @@ private[optix] trait OptiXMeshApi:
   def addRecursiveIASSpongeInstance(level: Int, position: Vector[3], color: Color, ior: Float): InstanceId =
     addRecursiveIASSpongeInstance(level, position, Material(color, ior), TextureIndex.NoTexture)
 
+  /** Adds a nested IAS built from a DAG of distinct nodes as one top-level instance
+    * (lene/menger#210).
+    *
+    * Where [[addRecursiveIASSpongeInstance]] points all 20 children of a level at one shared
+    * child, here every node is its own: a leaf is an uploaded mesh (`addTriangleMesh`; leaves may
+    * use different meshes), an inner node an IAS with one transformed instance per child. Each
+    * distinct node is built once, bottom-up, however many parents share it.
+    *
+    * The whole DAG is one instance: it has one [[Material]], and every hit inside it reads that
+    * material, whichever leaf it lands on; `setInstanceMaterial`, visibility and `removeInstance`
+    * apply to the whole. The sub-IASes are built during the next render, when
+    * the final instance ids are known, so unlike a recursive sponge, other instances may be
+    * removed in between. `transform` places the root; a leaf mesh's own bounds give the caustic
+    * target of the instance (that of the first leaf mesh by index).
+    *
+    * The sub-IASes are rebuilt when a leaf mesh gets a new GAS (`updateCpuTriangleMesh`) or an
+    * instance id changes; a refit of a leaf GAS (`updateMesh4DProjection`) does not refresh their
+    * bounding boxes, as for a recursive sponge.
+    *
+    * @param nodes the DAG, children before parents
+    * @param root index of the root, an inner node at most 14 layers deep
+    * @return the new instance
+    * @throws IllegalArgumentException if the DAG is invalid (see [[NestedNode]]), a leaf's mesh
+    *   was not uploaded, or the transform is not 12 floats
+    * @throws OptiXException on native failure
+    */
+  def addNestedInstance(
+    nodes: Array[NestedNode],
+    root: Int,
+    transform: Array[Float],
+    material: Material,
+    textureIndex: TextureIndex = TextureIndex.NoTexture
+  ): InstanceId =
+    require(transform.length == Const.Renderer.transformMatrixSize,
+      s"Transform must have ${Const.Renderer.transformMatrixSize} elements (4x3 matrix), got ${transform.length}")
+    val dag = FlatNestedDag(nodes, root)
+    instanceOf("addNestedInstance",
+      addNestedInstanceNative(dag.leafMesh, dag.childOffsets, dag.children, dag.transforms, root,
+        transform, MaterialPayload.pack(material), textureIndex.value))
+
+  /** Adds a nested IAS from a DAG as one instance, translated by `position`.
+    *
+    * @return the new instance
+    * @see the transform overload
+    */
+  def addNestedInstance(
+    nodes: Array[NestedNode],
+    root: Int,
+    position: Vector[3],
+    material: Material,
+    textureIndex: TextureIndex
+  ): InstanceId =
+    addNestedInstance(nodes, root, Array(
+      1.0f, 0.0f, 0.0f, position.x,
+      0.0f, 1.0f, 0.0f, position.y,
+      0.0f, 0.0f, 1.0f, position.z
+    ), material, textureIndex)
+
   /** Adds a capped cylinder IAS instance between two endpoints.
     *
     * The cylinder casts and receives shadows. It is shaded opaque (diffuse, or one metallic

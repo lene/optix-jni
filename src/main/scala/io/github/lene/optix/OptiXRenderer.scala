@@ -678,6 +678,17 @@ class OptiXRenderer
     textureIndex: Int
   ): Int
 
+  @native private[optix] def addNestedInstanceNative(
+    leafMesh: Array[Int],
+    childOffsets: Array[Int],
+    children: Array[Int],
+    transforms: Array[Float],
+    root: Int,
+    transform: Array[Float],
+    material: Array[Float],
+    textureIndex: Int
+  ): Int
+
   /** Removes one IAS instance by id. Invalid ids are ignored by native code. */
   @native def removeInstance(instanceId: InstanceId): Unit
 

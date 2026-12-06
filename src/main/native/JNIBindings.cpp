@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <stdexcept>
 #include <vector>
 
 /**
@@ -2008,6 +2009,71 @@ JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_addRecursiveIASSp
 
     } catch (const std::exception& e) {
         OPTIX_LOG(ERROR) << "[JNI] Error in addRecursiveIASSpongeInstance: " << e.what() << std::endl;
+        throwOptiXFailure(env, e);
+        return -1;
+    }
+    JNI_CATCH_UNKNOWN_THROW_RET(-1)
+}
+
+/**
+ * Add a nested IAS instance built from a DAG of distinct nodes (lene/menger#210). The DAG is flat
+ * (see NestedDag.h): leafMesh[n], childOffsets[n+1], children[m], transforms[12*m]. An invalid
+ * DAG is an IllegalArgumentException naming the problem. Returns instance ID (>= 0) on success,
+ * -1 on failure.
+ */
+JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_addNestedInstanceNative(
+    JNIEnv* env, jobject obj,
+    jintArray leafMesh, jintArray childOffsets, jintArray children, jfloatArray dagTransforms,
+    jint root, jfloatArray transform, jfloatArray material, jint textureIndex) {
+    try {
+        LifecycleShared lifecycle(g_lifecycle);
+        OptiXWrapper* wrapper = liveWrapper(env, obj);
+        if (wrapper == nullptr) {
+            return -1;
+        }
+
+        // Null-checked first: GetArrayLength(null) aborts the JVM (optix-jni#69).
+        if (!jni_checks::requireNonNull(env, leafMesh, "leafMesh")
+            || !jni_checks::requireNonNull(env, childOffsets, "childOffsets")
+            || !jni_checks::requireNonNull(env, children, "children")
+            || !jni_checks::requireNonNull(env, dagTransforms, "transforms")) {
+            return -1;
+        }
+        if (!jni_checks::requireLength(env, transform, "transform", {12}, "12 (a 4x3 matrix)")) {
+            return -1;
+        }
+        MaterialPayload mat;
+        if (!readMaterialPayload(env, material, mat)) {
+            return -1;
+        }
+
+        nested_ias::Dag dag;
+        dag.root = root;
+        dag.leaf_mesh.resize(static_cast<size_t>(env->GetArrayLength(leafMesh)));
+        dag.child_offsets.resize(static_cast<size_t>(env->GetArrayLength(childOffsets)));
+        dag.children.resize(static_cast<size_t>(env->GetArrayLength(children)));
+        dag.transforms.resize(static_cast<size_t>(env->GetArrayLength(dagTransforms)));
+        env->GetIntArrayRegion(leafMesh, 0, static_cast<jsize>(dag.leaf_mesh.size()), dag.leaf_mesh.data());
+        env->GetIntArrayRegion(childOffsets, 0, static_cast<jsize>(dag.child_offsets.size()),
+                               dag.child_offsets.data());
+        env->GetIntArrayRegion(children, 0, static_cast<jsize>(dag.children.size()), dag.children.data());
+        env->GetFloatArrayRegion(dagTransforms, 0, static_cast<jsize>(dag.transforms.size()),
+                                 dag.transforms.data());
+
+        float transformArr[12];
+        env->GetFloatArrayRegion(transform, 0, 12, transformArr);
+
+        return wrapper->addNestedInstance(
+            dag, transformArr, mat.r, mat.g, mat.b, mat.a, mat.ior,
+            mat.roughness, mat.metallic, mat.specular, mat.emission, textureIndex,
+            mat.film_thickness, mat.cauchy_a, mat.cauchy_b
+        );
+
+    } catch (const std::invalid_argument& e) {
+        jni_checks::throwIllegalArgument(env, e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        OPTIX_LOG(ERROR) << "[JNI] Error in addNestedInstance: " << e.what() << std::endl;
         throwOptiXFailure(env, e);
         return -1;
     }

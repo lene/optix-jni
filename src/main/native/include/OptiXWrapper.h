@@ -10,6 +10,7 @@
 // Shared data structures for OptiX shaders (used by both C++ and CUDA code)
 #include "OptiXData.h"
 #include "ICausticsRenderer.h"
+#include "NestedDag.h"
 
 /**
  * C++ wrapper for OptiX ray tracing context and rendering.
@@ -374,6 +375,22 @@ public:
         int textureIndex = -1, float film_thickness = 0.0f, float cauchy_a = 0.0f, float cauchy_b = 0.0f
     );
 
+    // Nested IAS from a DAG of distinct nodes (lene/menger#210): one top-level instance whose
+    // traversable is the DAG's root. A leaf is an uploaded triangle mesh (any of them, so leaves
+    // may differ), an inner node an IAS with one transformed instance per child; each distinct
+    // node is built once, however many parents share it. The sub-IASes are (re)built inside
+    // render(), when the final instance ids are known, so removing other instances is safe.
+    // Throws std::invalid_argument if the DAG is invalid (see nested_ias::validate); returns -1
+    // on a native failure, as addRecursiveIASSpongeInstance does.
+    int addNestedInstance(
+        const nested_ias::Dag& dag,
+        const float* transform, float r, float g, float b, float a, float ior,
+        float roughness = MaterialDefaults::DEFAULT_ROUGHNESS,
+        float metallic = MaterialDefaults::DEFAULT_METALLIC,
+        float specular = MaterialDefaults::DEFAULT_SPECULAR, float emission = 0.0f,
+        int textureIndex = -1, float film_thickness = 0.0f, float cauchy_a = 0.0f, float cauchy_b = 0.0f
+    );
+
     void removeInstance(int instanceId);
     void clearAllInstances();
     int getInstanceCount() const;
@@ -396,6 +413,10 @@ private:
     void buildGeometryAccelerationStructure();
     void buildTriangleMeshGAS(size_t mesh_index);
     void buildIAS();              // Build Instance Acceleration Structure for multi-object scenes
+
+    // Builds (or keeps) the sub-IASes of every active nested instance for the instance ids the
+    // coming buildIAS assigns, and relinks each nested instance to its root.
+    void refreshNestedInstances();
 
     // Build a sub-IAS owning `num_transforms` instances, all pointing to `child_handle`,
     // each tagged with `inherited_instance_id` (so the leaf hit shader resolves to the
