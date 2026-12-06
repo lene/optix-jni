@@ -208,9 +208,11 @@ which decodes bit for bit as the native loader does.
 
 `setCausticsIntensity(i)` scales the radiance of the caustics alone, for a scene that wants more
 or less caustic than the physical one (`i` in (0, 100], default 1; an intensity of 2 adds twice the
-light, 0.5 half of it). More photons make the caustic smoother, not brighter. The scale applies
-before the tone map and the image is clamped after it, so where the caustic is already past white a
-higher intensity widens the saturated core instead of brightening it. It survives `setCaustics` and
+radiance, 0.5 half of it). More photons make the caustic smoother, not brighter. The scale applies
+to the radiance, before the tone map, and the image is clamped after it: without tone mapping (the
+default) the displayed value is scaled too, and where the caustic is already past white a higher
+intensity widens the saturated core instead of brightening it. Under Reinhard or ACES the displayed
+value is not scaled by the factor, those curves compress it. It survives `setCaustics` and
 `disableCaustics`, and is forgotten by `reinitialize` like every other setting.
 
 ---

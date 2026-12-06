@@ -112,10 +112,10 @@ class CausticsIntensitySuite extends AnyFlatSpec with Matchers with RendererFixt
     ratio
 
   it should "double the light the caustic adds at intensity 2" in:
-    addedLightRatio(2.0f, 1.0f) should (be >= 1.9 and be <= 2.1)
+    addedLightRatio(2.0f, 1.0f) should (be >= 1.95 and be <= 2.05)
 
   it should "scale down as well: intensity 0.5 adds about half the light" in:
-    addedLightRatio(0.5f, 1.0f) should (be >= 0.45 and be <= 0.55)
+    addedLightRatio(0.5f, 1.0f) should (be >= 0.475 and be <= 0.525)
 
   it should "survive every change of the caustics configuration" in:
     renderer.setCausticsIntensity(2.0f)
@@ -141,8 +141,10 @@ class CausticsIntensitySuite extends AnyFlatSpec with Matchers with RendererFixt
       afterReinitialize shouldEqual explicitOne
     }
 
-  it should "reject an intensity that is not finite and positive, or above 100" in:
-    val bad = Seq(0f, -1f, Float.NaN, Float.PositiveInfinity, Float.NegativeInfinity, 100.5f)
+  it should "reject an intensity that is not a positive normal float, or above 100" in:
+    val subnormal = java.lang.Float.MIN_NORMAL / 2
+    val bad = Seq(0f, -1f, Float.NaN, Float.PositiveInfinity, Float.NegativeInfinity, 100.5f,
+      subnormal, java.lang.Float.MIN_VALUE)
     bad.foreach: intensity =>
       withClue(s"intensity $intensity: ") {
         an[IllegalArgumentException] should be thrownBy renderer.setCausticsIntensity(intensity)

@@ -488,22 +488,25 @@ class OptiXRenderer
     initialRadius: Float,
     alpha: Float
   ): Unit
-  /** Scales the radiance of the caustics, leaving everything else as it is: 2 doubles the light a
+  /** Scales the radiance of the caustics, leaving everything else as it is: 2 doubles the radiance a
     * caustic adds to the image, 0.5 halves it. The default 1 is the physical caustic and renders
     * bit-identically to a renderer that never called this. A setting of its own: it survives
     * [[setCaustics]], [[disableCaustics]] and the rest of the caustics configuration, and is
     * forgotten, like every setting, when the renderer is [[reinitialize]]d.
     *
-    * The scale applies before the tone map and the image is clamped after it, so past white a
-    * higher intensity widens the saturated core instead of brightening it.
+    * The scale applies to the radiance, before the tone map, and the image is clamped after it.
+    * With no tone mapping (the default) the displayed value is therefore scaled too, up to white;
+    * past white a higher intensity widens the saturated core instead of brightening it. Under
+    * Reinhard or ACES the displayed value is not scaled by the factor: those curves compress it.
     *
     * @param intensity radiance factor in (0, 100]; use [[disableCaustics]] for none
-    * @throws IllegalArgumentException when `intensity` is not finite and positive, or above 100
+    * @throws IllegalArgumentException when `intensity` is NaN, below the smallest normal float
+    *         (zero, negative and subnormal included), or above 100
     */
   def setCausticsIntensity(intensity: Float): Unit =
     require(
-      intensity > 0f && intensity <= OptiXRenderer.MaxCausticsIntensity,
-      s"caustics intensity must be in (0, ${OptiXRenderer.MaxCausticsIntensity}], got $intensity")
+      intensity >= java.lang.Float.MIN_NORMAL && intensity <= OptiXRenderer.MaxCausticsIntensity,
+      s"caustics intensity must be in (0, ${OptiXRenderer.MaxCausticsIntensity.toInt}], got $intensity")
     setCausticsIntensityNative(intensity)
 
   @native private def setCausticsIntensityNative(intensity: Float): Unit

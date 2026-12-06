@@ -145,6 +145,7 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
     rejects[IllegalArgumentException]("setCausticsIntensityNative", float(Float.NaN))
     rejects[IllegalArgumentException]("setCausticsIntensityNative", float(Float.PositiveInfinity))
     rejects[IllegalArgumentException]("setCausticsIntensityNative", float(100.5f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(java.lang.Float.MIN_NORMAL / 2))
     rejects[IllegalArgumentException]("addPlaneNative", int(3), bool(true), float(0f))
     rejects[IllegalArgumentException]("addPlaneSolidColorNative", int(-1), bool(true), float(0f),
       float(1f), float(1f), float(1f))

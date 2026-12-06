@@ -774,11 +774,18 @@ JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_setCausticsIntens
     try {
         LifecycleShared lifecycle(g_lifecycle);
         OptiXWrapper* wrapper = liveWrapper(env, obj);
-        // > 0: a caustic of intensity 0 is "caustics off", which setCaustics says.
-        if (wrapper != nullptr &&
-            jni_checks::requireRange<jfloat>(env, intensity, std::numeric_limits<float>::min(),
-                jni_checks::kMaxCausticsIntensity, "caustics intensity")) {
-            wrapper->setCausticsIntensity(intensity);
+        // (0, max]: an intensity of 0 is "caustics off", which setCaustics says. The lower end is
+        // the smallest normal float, as in Scala; its own message, as requireRange would print
+        // the bound as 0.000000.
+        if (wrapper != nullptr) {
+            if (intensity >= std::numeric_limits<float>::min() &&
+                intensity <= jni_checks::kMaxCausticsIntensity) {  // false for NaN as well
+                wrapper->setCausticsIntensity(intensity);
+            } else {
+                jni_checks::throwIllegalArgument(env, "caustics intensity must be in (0, " +
+                    std::to_string(static_cast<int>(jni_checks::kMaxCausticsIntensity)) +
+                    "], got " + std::to_string(intensity));
+            }
         }
     } catch (const std::exception& e) {
         OPTIX_LOG(ERROR) << "[JNI] Error in setCausticsIntensity: " << e.what() << std::endl;
