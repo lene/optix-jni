@@ -155,6 +155,7 @@ public:
 
     // Caustics (Progressive Photon Mapping) configuration
     void setCaustics(bool enabled, int photonsPerIter, int iterations, float initialRadius, float alpha);
+    void setCausticsIntensity(float intensity);
 
     // Inject a caustics renderer (owned by caller — typically menger-geometry)
     void setCausticsRenderer(ICausticsRenderer* renderer);

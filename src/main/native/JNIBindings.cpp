@@ -769,6 +769,24 @@ JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_setCaustics(
     JNI_CATCH_UNKNOWN_THROW
 }
 
+JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_setCausticsIntensityNative(
+    JNIEnv* env, jobject obj, jfloat intensity) {
+    try {
+        LifecycleShared lifecycle(g_lifecycle);
+        OptiXWrapper* wrapper = liveWrapper(env, obj);
+        // > 0: a caustic of intensity 0 is "caustics off", which setCaustics says.
+        if (wrapper != nullptr &&
+            jni_checks::requireRange<jfloat>(env, intensity, std::numeric_limits<float>::min(),
+                jni_checks::kMaxCausticsIntensity, "caustics intensity")) {
+            wrapper->setCausticsIntensity(intensity);
+        }
+    } catch (const std::exception& e) {
+        OPTIX_LOG(ERROR) << "[JNI] Error in setCausticsIntensity: " << e.what() << std::endl;
+        throwOptiXFailure(env, e);
+    }
+    JNI_CATCH_UNKNOWN_THROW
+}
+
 JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_clearPlanesNative(
     JNIEnv* env, jobject obj) {
     try {

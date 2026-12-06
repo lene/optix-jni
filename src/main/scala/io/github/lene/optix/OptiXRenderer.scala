@@ -488,6 +488,25 @@ class OptiXRenderer
     initialRadius: Float,
     alpha: Float
   ): Unit
+  /** Scales the radiance of the caustics, leaving everything else as it is: 2 doubles the light a
+    * caustic adds to the image, 0.5 halves it. The default 1 is the physical caustic and renders
+    * bit-identically to a renderer that never called this. A setting of its own: it survives
+    * [[setCaustics]], [[disableCaustics]] and the rest of the caustics configuration, and is
+    * forgotten, like every setting, when the renderer is [[reinitialize]]d.
+    *
+    * The scale applies before the tone map and the image is clamped after it, so past white a
+    * higher intensity widens the saturated core instead of brightening it.
+    *
+    * @param intensity radiance factor in (0, 100]; use [[disableCaustics]] for none
+    * @throws IllegalArgumentException when `intensity` is not finite and positive, or above 100
+    */
+  def setCausticsIntensity(intensity: Float): Unit =
+    require(
+      intensity > 0f && intensity <= OptiXRenderer.MaxCausticsIntensity,
+      s"caustics intensity must be in (0, ${OptiXRenderer.MaxCausticsIntensity}], got $intensity")
+    setCausticsIntensityNative(intensity)
+
+  @native private def setCausticsIntensityNative(intensity: Float): Unit
   @native private[optix] def getCausticsStatsNative(): CausticsStats
   @native private[optix] def getHitPointStatsNative(): HitPointStats
 
@@ -828,6 +847,9 @@ class OptiXRenderer
 /** Native-library loader and availability helpers for [[OptiXRenderer]]. */
 object OptiXRenderer extends LazyLogging:
   private val libraryName = "optixjni"
+
+  /** Upper bound of [[OptiXRenderer.setCausticsIntensity]]; `kMaxCausticsIntensity` in JniChecks.h. */
+  private[optix] val MaxCausticsIntensity: Float = 100f
 
   // liboptixjni.so via the shared NativeLibrary loader, then extract the bundled
   // PTX (optix-jni-specific); both must succeed for the renderer to be usable.

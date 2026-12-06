@@ -140,6 +140,11 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
       float(0.7f))
     rejects[IllegalArgumentException]("setCaustics", bool(true), int(1000), int(Int.MaxValue),
       float(1f), float(0.7f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(0f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(-1f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(Float.NaN))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(Float.PositiveInfinity))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(100.5f))
     rejects[IllegalArgumentException]("addPlaneNative", int(3), bool(true), float(0f))
     rejects[IllegalArgumentException]("addPlaneSolidColorNative", int(-1), bool(true), float(0f),
       float(1f), float(1f), float(1f))
@@ -158,6 +163,8 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
     accepts("setAntialiasing", bool(false), int(0), float(0f))
     accepts("setAntialiasing", bool(true), int(4), float(1f))
     accepts("setCaustics", bool(false), int(0), int(0), float(0f), float(0f))
+    accepts("setCausticsIntensityNative", float(1f))
+    accepts("setCausticsIntensityNative", float(100f))
     accepts("addPlaneNative", int(2), bool(true), float(0f))
 
   // ---- #71: dispose during render ----

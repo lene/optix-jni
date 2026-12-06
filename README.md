@@ -204,6 +204,15 @@ that holds it, its irradiance, the intensity and colour of the directional light
 and the share of the map's power it carries. `envmap.RadianceHdr` is the Radiance reader it uses,
 which decodes bit for bit as the native loader does.
 
+### Caustics intensity
+
+`setCausticsIntensity(i)` scales the radiance of the caustics alone, for a scene that wants more
+or less caustic than the physical one (`i` in (0, 100], default 1; an intensity of 2 adds twice the
+light, 0.5 half of it). More photons make the caustic smoother, not brighter. The scale applies
+before the tone map and the image is clamped after it, so where the caustic is already past white a
+higher intensity widens the saturated core instead of brightening it. It survives `setCaustics` and
+`disableCaustics`, and is forgotten by `reinitialize` like every other setting.
+
 ---
 
 ## CI Configuration

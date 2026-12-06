@@ -1477,11 +1477,19 @@ extern "C" __global__ void __raygen__caustics_radiance() {
     // it stands for, and a flat pane of glass returned 0.39 of the light it passes where it must
     // return 0.9 (menger#150). albedo = hp.weight, captured at hit-point creation.
     const float blend = directLightBlend();
-    const float3 radiance = make_float3(
+    const float3 physical_radiance = make_float3(
         hp.weight[0] * blend * hp.flux[0] / denom,
         hp.weight[1] * blend * hp.flux[1] / denom,
         hp.weight[2] * blend * hp.flux[2] / denom
     );
+    // setCausticsIntensity: an artistic scale of the caustic alone, applied before the tone map
+    // like the light it stands for. At the default 1 the radiance is left untouched, so every
+    // render that does not ask for more or less caustic stays bit-identical.
+    const float intensity = params.caustics.intensity;
+    const float3 radiance = (intensity == 1.0f)
+        ? physical_radiance
+        : make_float3(physical_radiance.x * intensity, physical_radiance.y * intensity,
+                      physical_radiance.z * intensity);
 
     // P4: composite the caustic using the SAME global tone map as the rest of the frame, then
     // add it in display space. The private exponential map (exposure 0.06) + screen blend that

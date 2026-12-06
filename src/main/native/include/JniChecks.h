@@ -112,6 +112,9 @@ constexpr float kMinAmbientRadius = 0.01f;
 constexpr int kMaxAccumulationFrames = 1024;
 constexpr int kMaxPhotonsPerIteration = 10000000;
 constexpr int kMaxCausticsIterations = 1000;
+// The caustic radiance scale (lene/menger#66): a caustic 100 times the physical one is
+// far past white at any light; the bound only rejects a typo.
+constexpr float kMaxCausticsIntensity = 100.0f;
 // Renders one renderMix call may combine (optix-jni#85): menger needs up to 2^4 = 16.
 constexpr int kMaxMixPasses = 64;
 // The widest cone the IBL sun exclusion takes: a hemisphere.

@@ -112,6 +112,7 @@ namespace RayTracingConstants {
     // density leaves the gather noisy.
     constexpr float CAUSTICS_AUTO_RADIUS_FACTOR = 0.1f;
     constexpr float DEFAULT_PPM_ALPHA = 0.7f;        // Radius reduction factor (controls convergence)
+    constexpr float DEFAULT_CAUSTICS_INTENSITY = 1.0f;  // Caustic radiance scale: 1 = physical, as the direct light
     constexpr int CAUSTICS_GRID_RESOLUTION = 256;    // Spatial hash grid resolution (256^3 cells)
     constexpr size_t CAUSTICS_GRID_CELLS =
         static_cast<size_t>(CAUSTICS_GRID_RESOLUTION) * CAUSTICS_GRID_RESOLUTION * CAUSTICS_GRID_RESOLUTION;
@@ -469,6 +470,7 @@ struct CausticsParams {
     int iterations;                  // Number of PPM iterations to run
     float initial_radius;            // Starting search radius
     float alpha;                     // Radius reduction factor (0.7 typical)
+    float intensity;                 // Scale of the caustic radiance added to the image (1 = physical)
     int current_iteration;           // Current iteration (for RNG seeding)
 
     // Merged bounding sphere over all refractive geometry. Used for the spatial-hash grid

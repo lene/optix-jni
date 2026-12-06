@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `OptiXRenderer.setCausticsIntensity(intensity)` scales the radiance of the caustics alone, so a
+  scene can have more or less caustic than the physical one without changing the photon count
+  (lene/menger#66, F69). It takes a factor in (0, 100] and throws `IllegalArgumentException`
+  for anything else. The default 1 leaves the radiance untouched: renders that never call it are
+  bit-identical to before. It is a setting of its own, kept across `setCaustics`, `disableCaustics`
+  and `setCausticsConfig`, and forgotten, like every setting, by `reinitialize`. A binary-compatible
+  addition: `CausticsConfig` in menger-common is unchanged.
+
 ## [0.5.9] - 2026-11-29
 
 ### Changed

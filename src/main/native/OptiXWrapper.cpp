@@ -667,6 +667,10 @@ void OptiXWrapper::setCaustics(bool enabled, int photonsPerIter, int iterations,
     impl->config.setCaustics(enabled, photonsPerIter, iterations, initialRadius, alpha);
 }
 
+void OptiXWrapper::setCausticsIntensity(float intensity) {
+    impl->config.setCausticsIntensity(intensity);
+}
+
 int OptiXWrapper::setTriangleMesh(
     const float* vertices,
     unsigned int num_vertices,
@@ -2073,6 +2077,7 @@ void OptiXWrapper::render(int width, int height, unsigned char* output, RayStats
         params.caustics.iterations = impl->config.getCausticsIterations();
         params.caustics.initial_radius = impl->config.getCausticsInitialRadius();
         params.caustics.alpha = impl->config.getCausticsAlpha();
+        params.caustics.intensity = impl->config.getCausticsIntensity();
         params.caustics.current_iteration = 0;
         impl->computeCausticTargets(params.caustics);
         // 33.8: auto-tune the gather radius when the caller leaves it unset (<= 0 sentinel).
