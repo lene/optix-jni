@@ -1521,6 +1521,23 @@ extern "C" __global__ void __raygen__caustics_radiance() {
                   __float_as_int(caustic_brightness));
     }
 
+    // Denoising (optix-jni#140): the denoise path accumulates and denoises params.linear_color,
+    // which the primary pass filled in this frame (display values, tone mapped already), and
+    // builds the final image from it, overwriting params.image. The caustic is added to it the
+    // same way it is added to the image below, once per frame like the image: it goes through
+    // the accumulation, the denoiser and the final conversion with everything else. Each pixel
+    // has at most one hit point, so the read-modify-write cannot race.
+    if (params.linear_color) {
+        const unsigned int linear_idx = hp.pixel_y * params.image_width + hp.pixel_x;
+        const float4 linear = params.linear_color[linear_idx];
+        params.linear_color[linear_idx] = make_float4(
+            fminf(linear.x + mapped.x, 1.0f),
+            fminf(linear.y + mapped.y, 1.0f),
+            fminf(linear.z + mapped.z, 1.0f),
+            linear.w
+        );
+    }
+
     // Write back to image buffer
     // Round, not truncate: the image holds bytes, and cur * 255 can land a hair under the byte
     // it came from (49.999996), so truncating took a level off every pixel with any flux and

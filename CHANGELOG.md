@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `setCausticsConfig`, and forgotten, like every setting, by `reinitialize`. A binary-compatible
   addition: `CausticsConfig` in menger-common is unchanged.
 
+### Fixed
+
+- Caustics now show with denoising on (lene/optix-jni#140). The denoise path accumulates and
+  denoises a linear colour buffer that only the primary pass wrote, and builds the final image
+  from it, so the caustic pass's addition to the image was thrown away: a denoised render had no
+  caustics, and `setCausticsIntensity` changed nothing. The caustic radiance pass now adds the
+  caustic to that buffer as well, once per frame and tone mapped once, like the image. Renders
+  without denoising are unchanged.
+
 ## [0.5.9] - 2026-11-29
 
 ### Changed

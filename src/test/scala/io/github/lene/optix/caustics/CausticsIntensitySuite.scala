@@ -117,6 +117,30 @@ class CausticsIntensitySuite extends AnyFlatSpec with Matchers with RendererFixt
   it should "scale down as well: intensity 0.5 adds about half the light" in:
     addedLightRatio(0.5f, 1.0f) should (be >= 0.475 and be <= 0.525)
 
+  /** The light the caustic adds, summed over the image: |image at intensity 5 - image at a
+    * negligible one|, in 8-bit levels. */
+  private def causticLevels(): Long =
+    val strong = renderAt(5.0f)
+    val none = renderAt(negligibleIntensity)
+    strong.indices.map(i => math.abs((strong(i) & 0xff) - (none(i) & 0xff)).toLong).sum
+
+  // Bounds of the denoised caustic's light against the same render without the denoiser
+  // (optix-jni#140). The denoiser smooths a caustic's bright core into its surroundings, so the
+  // sum over the image is not exactly the same; measured 1.081 (1,279,316
+  // against 1,183,362 levels), so the band is 0.8 to 1.25.
+  private val denoisedShareBand = (0.8, 1.25)
+
+  it should "keep the caustic, and its intensity, when denoising is on (optix-jni#140)" in:
+    val plain = causticLevels()
+    renderer.setDenoisingEnabled(true)
+    val denoised = causticLevels()
+    val share = denoised.toDouble / plain
+    info(f"caustic light: $plain levels without the denoiser, $denoised with it, share $share%.3f")
+    withClue("the denoised render shows no caustic: the denoise path dropped what the caustic pass added. ") {
+      denoised should be > 0L
+    }
+    share should (be >= denoisedShareBand._1 and be <= denoisedShareBand._2)
+
   it should "survive every change of the caustics configuration" in:
     renderer.setCausticsIntensity(2.0f)
     val reference = renderWithCaustics()
