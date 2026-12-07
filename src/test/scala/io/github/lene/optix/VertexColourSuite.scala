@@ -6,14 +6,16 @@ import io.github.lene.optix.NestedNode.Leaf
 import menger.common.Color
 import menger.common.Const
 import menger.common.ImageSize
+import menger.common.TriangleMeshData
 import menger.common.Vector
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import scala.util.Using
 
 /** Vertex stride 12 carries a per-vertex RGBA that multiplies the material's colour and alpha
-  * (lene/menger#192). It goes in through the raw `setTriangleMeshNative` because menger-common's
-  * `TriangleMeshData` accepts strides up to 9 until the pin moves past 0.4.1.
+  * (lene/menger#192). Most tests go in through the raw `setTriangleMeshNative`; the last ones
+  * through the public `addTriangleMesh` with a `TriangleMeshData` that menger-common 0.4.2
+  * builds with `withColours`.
   *
   * That a stride-8 mesh renders as before was verified once, by the SHA of its render against the
   * build without stride 12; what is checked here is that a stride-12 mesh of opaque white
@@ -63,6 +65,21 @@ class VertexColourSuite extends AnyFlatSpec with Matchers:
     texture: Option[(Array[Byte], Int)] = None, setting: Setting = Setting(), nested: Boolean = false,
     beforeRender: (OptiXRenderer, MeshSlot) => Unit = (_, _) => ()
   ): Array[Byte] =
+    renderUploaded(_.setTriangleMeshNative(vertices, 4, quadIndices, 2, stride), material, texture, setting,
+      nested, beforeRender)
+
+  /** Like [[render]], with the mesh given as menger-common's `TriangleMeshData`, through the public
+    * `addTriangleMesh`. */
+  private def renderMesh(
+    mesh: TriangleMeshData, material: Material = whiteMaterial, setting: Setting = Setting(),
+    nested: Boolean = false
+  ): Array[Byte] =
+    renderUploaded(_.addTriangleMesh(mesh).value, material, None, setting, nested, (_, _) => ())
+
+  private def renderUploaded(
+    upload: OptiXRenderer => Int, material: Material, texture: Option[(Array[Byte], Int)], setting: Setting,
+    nested: Boolean, beforeRender: (OptiXRenderer, MeshSlot) => Unit
+  ): Array[Byte] =
     Using.resource(new OptiXRenderer()): r =>
       r.initialize() shouldBe true
       // Over a floor the camera looks down on it and the light comes towards the camera, so that
@@ -74,7 +91,7 @@ class VertexColourSuite extends AnyFlatSpec with Matchers:
       r.setTransparentShadows(setting.colouredShadows)
       if setting.floor then r.addPlaneSolidColor(1, true, FloorY, 0.8f, 0.8f, 0.8f)
       if setting.backdrop then r.addPlaneSolidColor(2, true, -2f, 0.8f, 0.8f, 0.8f)
-      val slot = r.setTriangleMeshNative(vertices, 4, quadIndices, 2, stride)
+      val slot = upload(r)
       slot shouldBe 0
       val textureIndex = texture.map((data, size) => r.uploadTexture("vertex-colour", data, size, size))
         .getOrElse(TextureIndex.NoTexture)
@@ -227,3 +244,28 @@ class VertexColourSuite extends AnyFlatSpec with Matchers:
       info(s"green texture, white vertices $before, red vertices $after")
       before.g should be > 100
       after.max should be < before.g / 4
+
+  private def coloured(colours: Seq[Array[Float]]): TriangleMeshData =
+    TriangleMeshData.withColours(TriangleMeshData(quadVerticesStride8, quadIndices, Stride8), colours.flatten.toArray)
+
+  "A stride-12 TriangleMeshData built with withColours" should "render its vertex colours through addTriangleMesh" in:
+    withGpu:
+      val mesh = coloured(rgbwCorners)
+      mesh.vertexStride shouldBe Stride12
+      shouldShowRgbwCorners(renderMesh(mesh))
+
+  it should "render exactly as the same vertices through the native entry" in:
+    withGpu:
+      renderMesh(coloured(rgbwCorners)) shouldBe render(quadVertices(rgbwCorners), Stride12)
+
+  it should "show its colours as the leaf of a nested instance" in:
+    withGpu:
+      shouldShowRgbwCorners(renderMesh(coloured(rgbwCorners), nested = true))
+
+  it should "fade a vertex with alpha 0.2, background showing" in:
+    withGpu:
+      val image = renderMesh(coloured(Seq(White, White, Array(1f, 1f, 1f, 0.2f), White)))
+      val (opaque, faded) = (pixelAt(image, -1, -1), pixelAt(image, 1, 1))
+      info(s"opaque corner $opaque, alpha 0.2 corner $faded, background 0")
+      opaque.min should be > 100
+      faded.max should be < opaque.min / 2

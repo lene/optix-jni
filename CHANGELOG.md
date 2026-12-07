@@ -33,8 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leaves of a nested instance; 4D meshes projected on the GPU stay stride 8. A stride-8 mesh
   renders bit-identically to before (verified by the SHA of a render against the build without
   stride 12); strides 6 and 9 run the same expressions as before (checked by reading, not by a
-  render). Any other stride is still rejected. The native entry takes it now; the public
-  `addTriangleMesh(TriangleMeshData)` takes it once menger-common's `TriangleMeshData` does.
+  render). Any other stride is still rejected. The public `addTriangleMesh(TriangleMeshData)`
+  takes it with menger-common 0.4.2, whose `TriangleMeshData` accepts stride 12 and builds such a
+  mesh with `TriangleMeshData.withColours(mesh, rgba)`.
+
+### Changed
+
+- The menger-common dependency is 0.4.2 (it was 0.4.1) (lene/menger#192).
 
 ### Fixed
 

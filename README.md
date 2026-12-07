@@ -201,8 +201,8 @@ shadow the mesh casts. A caustic photon crossing a glass face is tinted by it an
 scaled by the alpha; the photon is not faded. Stride 12 is for static and CPU meshes
 (`setTriangleMesh`, `updateCpuTriangleMesh`, and a leaf of a nested instance); a 4D mesh projected
 on the GPU (`setProjectedMesh`) stays stride 8. Any other stride is rejected with an
-`IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts stride 12 once
-menger-common's `TriangleMeshData` does.
+`IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts stride 12 from
+menger-common 0.4.2; `TriangleMeshData.withColours(mesh, rgba)` adds the per-vertex RGBA to a mesh.
 
 ### OptiX denoiser
 
