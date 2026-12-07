@@ -34,6 +34,7 @@ private[optix] object FlatNestedDag:
 
   /** The inner layers of a DAG below the top-level instance: the traversal path is the top IAS,
     * these, and the mesh GAS, and the pipeline allows 16. Same limit as a recursive sponge.
+    * Mirrors `nested_ias::kMaxHeight` in NestedDag.h, the one native source of the limit.
     */
   val MaxHeight: Int = 14
 
@@ -71,7 +72,8 @@ private[optix] object FlatNestedDag:
     case NestedNode.Leaf(_) => false
 
   private val checkNode: (NestedNode, Int) => Unit =
-    case (NestedNode.Leaf(_), _) => ()
+    case (NestedNode.Leaf(mesh), index) =>
+      require(mesh.value >= 0, s"node $index: leaf mesh slot must be >= 0, got ${mesh.value}")
     case (NestedNode.Inner(children), index) =>
       require(children.nonEmpty, s"node $index: an inner node needs at least one child")
       children.foreach: child =>

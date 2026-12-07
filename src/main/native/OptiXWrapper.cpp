@@ -73,9 +73,11 @@ struct IASBuffers {
     OptixTraversableHandle handle = 0;
     CUdeviceptr d_output_buffer = 0;
     CUdeviceptr d_instances_buffer = 0;
+    size_t bytes = 0;  // both buffers, for the nested-IAS test counters
 };
 
-// Builds an IAS over `instances` and waits for it. Nothing leaks if a step throws.
+// Builds an IAS over `instances`; the caller synchronizes the device before the IAS is traversed.
+// Nothing leaks if a step throws.
 IASBuffers buildInstanceArrayIAS(const OptiXContext& context, const std::vector<OptixInstance>& instances) {
     DeviceBuffer d_instances = uploadToDevice(instances.data(), instances.size() * sizeof(OptixInstance));
 
@@ -100,8 +102,8 @@ IASBuffers buildInstanceArrayIAS(const OptiXContext& context, const std::vector<
         devicePointer(d_temp), sizes.tempSizeInBytes,
         devicePointer(d_output), sizes.outputSizeInBytes,
         &built.handle, nullptr, 0));
-    CUDA_CHECK(cudaDeviceSynchronize());
 
+    built.bytes = sizes.outputSizeInBytes + instances.size() * sizeof(OptixInstance);
     built.d_output_buffer = reinterpret_cast<CUdeviceptr>(d_output.release());
     built.d_instances_buffer = reinterpret_cast<CUdeviceptr>(d_instances.release());
     return built;
@@ -357,6 +359,7 @@ struct OptiXWrapper::Impl {
         std::vector<unsigned long long> built_key;
     };
     std::vector<NestedInstance> nested_instances;
+    unsigned long nested_sub_ias_builds = 0;   // counter for tests (nestedSubIASStats)
     // Replaced sub-IASes: the live IAS may still point at them until the next build succeeds.
     std::vector<SubIASData> retired_sub_ias;
 
@@ -1645,6 +1648,7 @@ void OptiXWrapper::buildIAS() {
 
     if (optix_instances.empty()) {
         impl->use_ias = false;
+        releaseIASBuffers(impl->retired_sub_ias);  // nothing traverses the old IAS any more
         return;
     }
 
@@ -2544,6 +2548,19 @@ void OptiXWrapper::iasUpdateCounts(unsigned long& fullBuilds, unsigned long& inP
     inPlaceUpdates = impl->ias_in_place_updates;
 }
 
+void OptiXWrapper::nestedSubIASStats(unsigned long& built, unsigned long& live,
+                                     unsigned long& retired, unsigned long& heldBytes) const {
+    built = impl->nested_sub_ias_builds;
+    live = 0;
+    heldBytes = 0;
+    for (const auto& nested : impl->nested_instances) {
+        live += nested.sub_ias.size();
+        for (const auto& ias : nested.sub_ias) heldBytes += ias.bytes;
+    }
+    retired = impl->retired_sub_ias.size();
+    for (const auto& ias : impl->retired_sub_ias) heldBytes += ias.bytes;
+}
+
 bool OptiXWrapper::isCustomGeometryType(int typeId) const {
     return typeId >= GEOMETRY_TYPE_COUNT &&
         typeId < impl->pipeline_manager.geometryTypeCount();
@@ -2792,7 +2809,7 @@ const float (*getMengerGenerators())[12] {
 }
 
 constexpr int MENGER_GENERATOR_COUNT = 20;
-constexpr int MAX_RECURSIVE_IAS_LEVEL = 14;  // matches MAX_TRAVERSABLE_GRAPH_DEPTH = 16
+constexpr int MAX_RECURSIVE_IAS_LEVEL = nested_ias::kMaxHeight;  // one limit: MAX_TRAVERSABLE_GRAPH_DEPTH = 16
 
 }  // namespace
 
@@ -2826,6 +2843,7 @@ OptixTraversableHandle OptiXWrapper::buildSubIAS(
     }
 
     const Impl::SubIASData sub = buildInstanceArrayIAS(impl->optix_context, instances);
+    CUDA_CHECK(cudaDeviceSynchronize());
     impl->sub_ias_buffers.push_back(sub);
     return sub.handle;
 }
@@ -2939,8 +2957,10 @@ std::vector<OptiXWrapper::Impl::SubIASData> OptiXWrapper::Impl::buildNestedSubIA
     const nested_ias::Dag& dag = nested.dag;
     std::vector<OptixTraversableHandle> handle_of(dag.nodeCount(), 0);
     std::vector<SubIASData> built;
+    const std::vector<size_t> reachable = nested_ias::reachableFromRoot(dag);
+    built.reserve(reachable.size());  // push_back below must not throw after an IAS exists
     try {
-        for (const size_t node : nested_ias::reachableFromRoot(dag)) {
+        for (const size_t node : reachable) {
             if (dag.isLeaf(node)) {
                 const auto mesh = static_cast<size_t>(dag.leaf_mesh[node]);
                 if (mesh >= triangle_meshes.size() || triangle_meshes[mesh].gas_handle == 0) {
@@ -2967,7 +2987,9 @@ std::vector<OptiXWrapper::Impl::SubIASData> OptiXWrapper::Impl::buildNestedSubIA
             }
             built.push_back(buildInstanceArrayIAS(optix_context, node_instances));
             handle_of[node] = built.back().handle;
+            ++nested_sub_ias_builds;
         }
+        CUDA_CHECK(cudaDeviceSynchronize());  // once, after the last sub-IAS
     } catch (...) {
         releaseIASBuffers(built);
         throw;
@@ -2999,7 +3021,10 @@ void OptiXWrapper::refreshNestedInstances() {
         nested.aux_base = next_id;
         next_id += static_cast<unsigned int>(nested.aux_meshes.size());
 
-        std::vector<unsigned long long> key = {nested.root_id, nested.aux_base};
+        // The slot base only matters to a DAG with extra slots: without them, instances added
+        // later must not rebuild its sub-IASes.
+        std::vector<unsigned long long> key = {nested.root_id};
+        if (!nested.aux_meshes.empty()) key.push_back(nested.aux_base);
         auto add_mesh = [&](int mesh) {
             key.push_back(static_cast<size_t>(mesh) < impl->triangle_meshes.size()
                 ? static_cast<unsigned long long>(impl->triangle_meshes[static_cast<size_t>(mesh)].gas_handle) : 0ull);
@@ -3040,6 +3065,12 @@ int OptiXWrapper::addNestedInstance(
     std::vector<int> meshes = nested_ias::leafMeshes(dag);
     for (int mesh : meshes) {
         const auto index = static_cast<size_t>(mesh);
+        if (impl->triangle_meshes[index].projection4d.face_count > 0) {
+            // Refitted every frame by updateMesh4DProjection, which would leave the sub-IASes'
+            // bounds stale.
+            throw std::invalid_argument("nested instance: leaf mesh " + std::to_string(mesh) +
+                " is a projected 4D mesh; leaves of a nested instance must be static");
+        }
         if (!impl->triangle_meshes[index].gas_built) buildTriangleMeshGAS(index);
         if (impl->triangle_meshes[index].gas_handle == 0) {
             OPTIX_LOG(ERROR) << "[OptiX][Nested] GAS build failed for leaf mesh " << mesh << std::endl;

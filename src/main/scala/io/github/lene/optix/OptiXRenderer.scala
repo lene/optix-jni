@@ -706,6 +706,11 @@ class OptiXRenderer
     * (optix-jni#66). */
   @native private[optix] def iasUpdateCountsNative(): Array[Long]
 
+  /** `[sub-IASes of nested instances built so far, live, retired (replaced, kept until the next
+    * IAS build), device bytes held by live and retired]`, or `null` when not initialized: lets a
+    * test tell a rebuild from a reuse, and a leak from a clean free (lene/menger#210). */
+  @native private[optix] def nestedSubIASStatsNative(): Array[Long]
+
   /** Returns whether native rendering uses IAS instance mode. */
   @native def isIASMode(): Boolean
 

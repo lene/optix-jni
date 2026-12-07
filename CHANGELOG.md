@@ -21,18 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instance (lene/menger#210). A node is a `NestedNode.Leaf` (any uploaded mesh, so leaves may
   differ) or a `NestedNode.Inner` with one transform per child; nodes come children first. Each
   distinct node is built once, so a DAG with 42 nodes per level costs 42 sub-IASes per level, not
-  20^level. The root may be 14 layers deep, like
-  a recursive sponge's level. An invalid DAG is an `IllegalArgumentException` naming the problem.
-  Binary compatible: new methods and types only; `addRecursiveIASSpongeInstance` is unchanged.
-
-### Fixed
-
-- Caustics now show with denoising on (lene/optix-jni#140). The denoise path accumulates and
-  denoises a linear colour buffer that only the primary pass wrote, and builds the final image
-  from it, so the caustic pass's addition to the image was thrown away: a denoised render had no
-  caustics, and `setCausticsIntensity` changed nothing. The caustic radiance pass now adds the
-  caustic to that buffer as well, once per frame and tone mapped once, like the image. Renders
-  without denoising are unchanged.
+  20^level. The root may be 14 layers deep, like a recursive sponge's level. An invalid DAG is an
+  `IllegalArgumentException` naming the problem, as is a leaf that is a projected 4D mesh: leaves
+  must be static, as a refit every frame would leave the sub-IASes' bounds stale. Binary
+  compatible: new methods and types only; `addRecursiveIASSpongeInstance` is unchanged.
 
 ## [0.5.9] - 2026-11-29
 

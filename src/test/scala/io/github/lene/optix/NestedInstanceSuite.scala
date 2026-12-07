@@ -80,29 +80,49 @@ class NestedInstanceSuite extends AnyFlatSpec
       (soFar ++ layerOver(below, width), soFar.length until soFar.length + width)
     ((nodes :+ layerOver(top, 1).head).toArray, nodes.length)
 
-  /** The default scene without a floor, seen from above, so that the leaves of the two-mesh DAG
-    * cast no shadow on each other's pixels or on a floor.
+  /** The default scene without a floor and with constant ambient light, seen from above, so that
+    * neighbouring leaves cast no shadow on each other's pixels, on a floor, or (as occlusion
+    * ambient would) darken each other: a plain instance of a leaf then renders the same pixels.
     */
   private def viewFromAboveWithoutFloor(): Unit =
     renderer.clearPlanes()
+    renderer.setAmbient(AmbientModel.Constant)
     renderer.setCamera(Vector[3](0f, 2f, 3f), Vector[3](0f, 0f, 0f), Vector[3](0f, 1f, 0f), 60f)
 
   private def pixel(img: Array[Byte], x: Int, y: Int): Seq[Int] =
     (0 until 4).map(c => img((y * Size.width + x) * 4 + c) & 0xFF)
 
-  private def half(img: Array[Byte], right: Boolean): Seq[Int] =
-    val xs = if right then Size.width / 2 until Size.width else 0 until Size.width / 2
-    for y <- 0 until Size.height; x <- xs; c <- pixel(img, x, y) yield c
-
   /** How many pixels (4 bytes each) differ between two equally long byte sequences. */
   private def differingPixels(a: Seq[Int], b: Seq[Int]): Int =
     a.grouped(4).zip(b.grouped(4)).count(_ != _)
 
-  private def renderMesh(mesh: TriangleMeshData, x: Float): Array[Byte] =
+  private def scaled(factor: Float, x: Float): Array[Float] =
+    Array(factor, 0f, 0f, x, 0f, factor, 0f, 0f, 0f, 0f, factor, 0f)
+
+  private def renderMesh(mesh: TriangleMeshData, transform: Array[Float]): Array[Byte] =
     renderer.clearAllInstances()
     renderer.addTriangleMesh(mesh)
-    renderer.addTriangleMeshInstance(translation(x), material)
+    renderer.addTriangleMeshInstance(transform, material)
     renderer.render(Size)
+
+  /** What plain instances of the meshes render: each alone (the renderer holds one mesh at a
+    * time for plain instances), merged where each covers pixels. The placements must not overlap
+    * on screen; the caller checks that with [[coveredPixels]].
+    */
+  private def plainComposite(placements: Seq[(TriangleMeshData, Array[Float])]): (Array[Byte], Int) =
+    val images = placements.map((mesh, transform) => renderMesh(mesh, transform))
+    val background = pixel(images.head, 0, 0)
+    val merged = images.head.clone()
+    for image <- images.tail; y <- 0 until Size.height; x <- 0 until Size.width
+        if pixel(image, x, y) != background do
+      System.arraycopy(image, (y * Size.width + x) * 4, merged, (y * Size.width + x) * 4, 4)
+    (merged, images.map(coveredPixels).sum)
+
+  private def distinctColors(img: Array[Byte]): Set[Seq[Int]] =
+    (for y <- 0 until Size.height; x <- 0 until Size.width yield pixel(img, x, y)).toSet
+
+  /** `[built so far, live, retired, bytes held]` of the nested instances' sub-IASes. */
+  private def subIasStats(): Seq[Long] = renderer.nestedSubIASStatsNative().toSeq
 
   /** The pixels that are not the background, which the corner pixel shows. */
   private def coveredPixels(img: Array[Byte]): Int =
@@ -182,29 +202,61 @@ class NestedInstanceSuite extends AnyFlatSpec
     renderer.addNestedInstance(nodes, 2, Identity, material)
     val nested = renderer.render(Size)
 
-    val leftOnly = renderMesh(front, -0.75f)
-    val rightOnly = renderMesh(top, 0.75f)
+    val (plain, plainCovered) = plainComposite(Seq(front -> translation(-0.75f), top -> translation(0.75f)))
     coveredPixels(nested) should be > 0
-    // the camera looks down -Z, so the mesh at world x = -0.75 is on the right of the image
-    coveredPixels(leftOnly) + coveredPixels(rightOnly) shouldBe coveredPixels(nested)
-    pixel(leftOnly, 230, 140) should not be pixel(rightOnly, 90, 95)  // turned from the light, lit
-    differingPixels(half(nested, right = true), half(leftOnly, right = true)) shouldBe 0
-    differingPixels(half(nested, right = false), half(rightOnly, right = false)) shouldBe 0
+    coveredPixels(nested) shouldBe plainCovered
+    distinctColors(renderMesh(front, Identity)) should not be distinctColors(renderMesh(top, Identity))
+    differingPixels(nested.toSeq.map(_ & 0xFF), plain.toSeq.map(_ & 0xFF)) shouldBe 0
 
-  it should "render leaves of different meshes at two levels, sharing the inner node" taggedAs (Slow) in:
+  it should "render a node shared by two parents, over three meshes and two levels, as plain instances" taggedAs (Slow) in:
     viewFromAboveWithoutFloor()
-    val a = renderer.addTriangleMesh(cubeFaces(Seq(0)))
-    val b = renderer.addTriangleMesh(cubeFaces(Seq(2)))
-    val c = renderer.addTriangleMesh(cubeFaces(Seq(0, 2)))
-    val pair = Array[NestedNode](
-      Leaf(a), Leaf(b), Leaf(c),
-      Inner(Array(NestedChild(0, translation(-0.25f)), NestedChild(1, translation(0.25f)))),
-      Inner(Array(NestedChild(3, translation(-0.5f)), NestedChild(3, translation(0.5f)), NestedChild(2, translation(0f, 0f, -1.5f)))))
-    renderer.addNestedInstance(pair, 4, Identity, material)
-    val img = renderer.render(Size)
-    coveredPixels(img) should be > 0
-    val flat = renderer.render(Size)
-    flat.toSeq shouldBe img.toSeq  // a second render reuses the built sub-IASes
+    val front = cubeFaces(Seq(0))
+    val top = cubeFaces(Seq(2))
+    val both = cubeFaces(Seq(0, 2))
+    val a = renderer.addTriangleMesh(front)
+    val b = renderer.addTriangleMesh(top)
+    val c = renderer.addTriangleMesh(both)
+    val pair = Inner(Array(NestedChild(0, translation(-0.5f)), NestedChild(1, translation(0.5f))))
+    val nodes = Array[NestedNode](
+      Leaf(a), Leaf(b), Leaf(c), pair,
+      Inner(Array(NestedChild(3, scaled(0.5f, -0.75f)), NestedChild(3, scaled(0.5f, 0.75f)),
+        NestedChild(2, scaled(0.25f, 0f)))))
+    renderer.addNestedInstance(nodes, 4, Identity, material)
+    val nested = renderer.render(Size)
+
+    val (plain, plainCovered) = plainComposite(Seq(
+      front -> scaled(0.5f, -1.0f), top -> scaled(0.5f, -0.5f),
+      front -> scaled(0.5f, 0.5f), top -> scaled(0.5f, 1.0f),
+      both -> scaled(0.25f, 0f)))
+    coveredPixels(nested) shouldBe plainCovered
+    differingPixels(nested.toSeq.map(_ & 0xFF), plain.toSeq.map(_ & 0xFF)) shouldBe 0
+
+  it should "not rebuild its sub-IASes when an unrelated instance is added" taggedAs (Slow) in:
+    viewFromAboveWithoutFloor()
+    val cube = renderer.addTriangleMesh(TestUtilities.createUnitCubeMesh())
+    renderer.addNestedInstance(uniformSponge(cube, 2), 2, Identity, material)
+    renderer.render(Size)
+    val before = subIasStats()
+    before(0) shouldBe 2L  // one sub-IAS per level
+    before(1) shouldBe 2L
+    renderer.addSphereInstance(translation(0f, 1.5f, 0f), material)
+    val withSphere = renderer.render(Size)
+    subIasStats() shouldBe before
+
+    renderer.clearAllInstances()
+    renderer.addTriangleMesh(TestUtilities.createUnitCubeMesh())
+    renderer.addRecursiveIASSpongeInstance(2, Identity, material)
+    renderer.addSphereInstance(translation(0f, 1.5f, 0f), material)
+    withSphere.toSeq shouldBe renderer.render(Size).toSeq
+
+  it should "reject a projected 4D mesh as a leaf, whose refits would leave the bounds stale" in:
+    val square = Array(
+      -1f, -1f, 0f, 0f,  1f, -1f, 0f, 0f,  1f, 1f, 0f, 0f,  -1f, 1f, 0f, 0f)
+    val projected = renderer.setProjectedMesh(square, 4, null, 3f, 1.5f, 0f, 0f, 0f) // scalafix:ok DisableSyntax.null
+    val thrown = the[IllegalArgumentException] thrownBy renderer.addNestedInstance(
+      Array[NestedNode](Leaf(projected), Inner(Array(NestedChild(0, Identity)))), 1, Identity, material)
+    thrown.getMessage should include("static")
+    renderer.getInstanceCount() shouldBe 0
 
   it should "keep the DAG right when an instance before it is removed" taggedAs (Slow) in:
     viewFromAboveWithoutFloor()
@@ -223,30 +275,26 @@ class NestedInstanceSuite extends AnyFlatSpec
     renderer.addRecursiveIASSpongeInstance(2, Identity, material)
     after.toSeq shouldBe renderer.render(Size).toSeq
 
-  it should "build and free repeatedly without growing GPU memory" taggedAs (Slow) in:
-    assume(processGpuMemoryBytes().isDefined, "nvidia-smi does not report this process")
+  it should "hold exactly its sub-IASes, free replaced ones, and free all on clear, over 100 cycles" taggedAs (Slow) in:
     val small = ImageSize(32, 32)
-    def cycle(): Unit =
+    val subIases = 13 * 7 + 1 - 3  // 13 layers of 7 nodes and the root, less the 3 of the top layer it skips
+    def cycle(): Seq[Long] =
       renderer.clearAllInstances()
       val cube = renderer.addTriangleMesh(TestUtilities.createUnitCubeMesh())
       val other = renderer.addTriangleMesh(cubeFaces(Seq(0, 2)))
       val (nodes, root) = layeredDag(Seq(cube, other), layers = FlatNestedDag.MaxHeight - 1, width = 7)
-      val id = renderer.addNestedInstance(nodes, root, Identity, material)
+      val first = renderer.addNestedInstance(nodes, root, Identity, material)
       renderer.render(small)
-      renderer.removeInstance(id)  // retires the sub-IASes
+      subIasStats().drop(1).take(2) shouldBe Seq(subIases.toLong, 0L)
       renderer.addNestedInstance(nodes, root, Identity, material)
-      renderer.render(small)
-    cycle()
-    val baseline = processGpuMemoryBytes().getOrElse(0L)
-    (1 to 100).foreach(_ => cycle())
+      renderer.removeInstance(first)  // retires the first one's sub-IASes
+      renderer.render(small)          // builds the second's, then frees the retired ones
+      subIasStats().drop(1)
+    val steady = cycle()
+    steady.take(2) shouldBe Seq(subIases.toLong, 0L)
+    steady(2) should be > 0L
+    val builtBefore = subIasStats().head
+    (1 to 100).foreach(_ => cycle() shouldBe steady)
+    subIasStats().head - builtBefore shouldBe 100L * 2 * subIases
     renderer.clearAllInstances()
-    val after = processGpuMemoryBytes().getOrElse(0L)
-    logger.info(s"GPU memory of this process: baseline $baseline B, after $after B")
-    after - baseline should be < 16L * 1024 * 1024
-
-  private def processGpuMemoryBytes(): Option[Long] =
-    val pid = ProcessHandle.current().pid().toString
-    scala.util.Try(scala.sys.process.Process(Seq(
-      "nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits")).!!).toOption
-      .flatMap(_.linesIterator.map(_.split(",").map(_.trim)).collectFirst:
-        case Array(p, mib) if p == pid => mib.toLong * 1024 * 1024)
+    subIasStats().drop(1) shouldBe Seq(0L, 0L, 0L)

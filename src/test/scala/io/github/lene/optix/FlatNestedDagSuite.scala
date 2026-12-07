@@ -59,3 +59,10 @@ class FlatNestedDagSuite extends AnyFlatSpec with Matchers:
         identity.updated(5, Float.PositiveInfinity)) do
       an[IllegalArgumentException] should be thrownBy
         FlatNestedDag(Array[NestedNode](leafA, Inner(Array(child(0, bad)))), root = 1)
+
+  it should "reject a leaf with a negative mesh slot" in:
+    // MeshSlot.apply refuses it, so only a cast can make one
+    @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+    val negative = (-1).asInstanceOf[MeshSlot]
+    an[IllegalArgumentException] should be thrownBy
+      FlatNestedDag(Array[NestedNode](Leaf(negative), Inner(Array(child(0)))), root = 1)

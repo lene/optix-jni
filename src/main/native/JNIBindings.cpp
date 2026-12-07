@@ -2362,6 +2362,31 @@ JNIEXPORT jlongArray JNICALL Java_io_github_lene_optix_OptiXRenderer_iasUpdateCo
 }
 
 /**
+ * [sub-IASes of nested instances built so far, live, retired, bytes held by live and retired]
+ * (lene/menger#210), for tests; null if the renderer is not initialized.
+ */
+JNIEXPORT jlongArray JNICALL Java_io_github_lene_optix_OptiXRenderer_nestedSubIASStatsNative(
+    JNIEnv* env, jobject obj) {
+    try {
+        LifecycleShared lifecycle(g_lifecycle);
+        const OptiXWrapper* wrapper = getWrapper(env, obj);
+        if (wrapper == nullptr) return nullptr;
+        unsigned long built = 0, live = 0, retired = 0, bytes = 0;
+        wrapper->nestedSubIASStats(built, live, retired, bytes);
+        jlongArray result = env->NewLongArray(4);
+        if (result == nullptr) return nullptr;
+        const jlong values[4] = {static_cast<jlong>(built), static_cast<jlong>(live),
+                                 static_cast<jlong>(retired), static_cast<jlong>(bytes)};
+        env->SetLongArrayRegion(result, 0, 4, values);
+        return result;
+    } catch (const std::exception& e) {
+        OPTIX_LOG(ERROR) << "[JNI] Error in nestedSubIASStats: " << e.what() << std::endl;
+        return nullptr;
+    }
+    JNI_CATCH_UNKNOWN_LOG_RET(nullptr)
+}
+
+/**
  * Check if IAS mode is enabled.
  */
 JNIEXPORT jboolean JNICALL Java_io_github_lene_optix_OptiXRenderer_isIASMode(

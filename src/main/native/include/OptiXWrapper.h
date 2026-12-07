@@ -282,6 +282,10 @@ public:
     bool isCustomGeometryType(int typeId) const;
     // Full IAS builds and in-place updates so far (optix-jni#66; for tests).
     void iasUpdateCounts(unsigned long& fullBuilds, unsigned long& inPlaceUpdates) const;
+    // Sub-IASes of nested instances (for tests): built so far, held by live nested instances, held
+    // as replaced until the next IAS build, and the device bytes of the last two.
+    void nestedSubIASStats(unsigned long& built, unsigned long& live, unsigned long& retired,
+                           unsigned long& heldBytes) const;
     // Set PBR material on any existing instance (built-in or custom-geometry). Custom
     // instances start with a white default; registrants (e.g. menger-geometry's 4D
     // fractals) call this so their shaders read colour/PBR via getInstanceMaterialPBR

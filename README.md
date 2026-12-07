@@ -175,7 +175,9 @@ the top-level IAS and the mesh GAS: the limit of a recursive sponge's level). In
 (a child that is not before its parent, an inner node without children, a transform that is not
 12 finite floats, a mesh that was not uploaded) is an `IllegalArgumentException`. The whole DAG is
 one instance with one `Material`: a hit on any leaf is shaded with it, and the vertices of the
-hit leaf's own mesh. The sub-IASes are built during the next render.
+hit leaf's own mesh. The sub-IASes are built during the next render. Leaves must be static meshes:
+a projected 4D mesh (`setProjectedMesh`), which `updateMesh4DProjection` refits every frame, is
+rejected, as the refit would leave the sub-IASes' bounds stale.
 
 ### Alpha convention
 
