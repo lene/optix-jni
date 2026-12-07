@@ -94,10 +94,11 @@ inline bool requireIndicesBelow(JNIEnv* env, const jint* indices, int64_t count,
     return true;
 }
 
-// True for the vertex strides the mesh code reads (pos+normal, +uv, +uv+alpha); otherwise throws.
+// True for the vertex strides the mesh code reads (pos+normal, +uv, +uv+alpha, +uv+rgba);
+// otherwise throws.
 inline bool requireVertexStride(JNIEnv* env, jint stride) {
-    if (stride == 6 || stride == 8 || stride == 9) return true;
-    throwIllegalArgument(env, "vertexStride must be 6, 8, or 9, got " + std::to_string(stride));
+    if (stride == 6 || stride == 8 || stride == 9 || stride == 12) return true;
+    throwIllegalArgument(env, "vertexStride must be 6, 8, 9, or 12, got " + std::to_string(stride));
     return false;
 }
 

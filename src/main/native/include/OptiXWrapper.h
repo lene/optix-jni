@@ -39,7 +39,7 @@ public:
         unsigned int num_vertices,
         const unsigned int* indices,  // 3 indices per triangle
         unsigned int num_triangles,
-        unsigned int vertex_stride    // 6 (no UV) or 8 (with UV) floats per vertex
+        unsigned int vertex_stride    // 6 (no UV), 8 (UV), 9 (UV + alpha) or 12 (UV + rgba) floats
     );
     void setTriangleMeshColor(float r, float g, float b, float a);
     void setTriangleMeshIOR(float ior);

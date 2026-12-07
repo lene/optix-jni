@@ -12,8 +12,39 @@ struct TriangleGeometry {
     float2 uv_coords;
     float t;             // Ray parameter at hit
     bool entering;       // True if ray is entering the mesh (front face hit)
-    float vertex_alpha;  // Interpolated per-vertex alpha (1.0 if not present)
+    float vertex_alpha;  // Interpolated per-vertex alpha (1.0 if not present; strides 9 and 12)
+    // Interpolated per-vertex RGBA of a stride-12 mesh (lene/menger#192): multiplies the
+    // material's colour and alpha. (1, 1, 1, 1) for every other stride.
+    float4 vertex_rgba;
 };
+
+/**
+ * Per-vertex alpha and RGBA at a barycentric point of a triangle, from the three vertices.
+ *
+ * Stride 9 carries alpha at offset 8, stride 12 carries rgba at offsets 8..11; both are
+ * interpolated like the normals and uvs. Alpha 0 is transparent, 1 opaque.
+ *
+ * @param alpha Output: per-vertex alpha, 1 for strides below 9
+ * @param rgba  Output: the stride-12 colour modulation, (1, 1, 1, 1) for any other stride
+ */
+__device__ void interpolateVertexColour(
+    const float* v0, const float* v1, const float* v2,
+    float w, float u, float v, unsigned int stride, float& alpha, float4& rgba
+) {
+    alpha = 1.0f;
+    rgba = make_float4(1.0f, 1.0f, 1.0f, 1.0f);
+    if (stride >= VERTEX_STRIDE_WITH_RGBA) {
+        const unsigned int o = VERTEX_OFFSET_RGBA;
+        rgba = make_float4(
+            w * v0[o + 0] + u * v1[o + 0] + v * v2[o + 0],
+            w * v0[o + 1] + u * v1[o + 1] + v * v2[o + 1],
+            w * v0[o + 2] + u * v1[o + 2] + v * v2[o + 2],
+            w * v0[o + 3] + u * v1[o + 3] + v * v2[o + 3]);
+        alpha = rgba.w;
+    } else if (stride == VERTEX_STRIDE_WITH_ALPHA) {
+        alpha = w * v0[VERTEX_OFFSET_ALPHA] + u * v1[VERTEX_OFFSET_ALPHA] + v * v2[VERTEX_OFFSET_ALPHA];
+    }
+}
 
 /**
  * Get interpolated geometry data from triangle hit.
@@ -45,10 +76,10 @@ __device__ TriangleGeometry getTriangleGeometry(const TriangleHitGroupData* hit_
     const unsigned int idx1 = hit_data->indices[prim_idx * 3 + 1];
     const unsigned int idx2 = hit_data->indices[prim_idx * 3 + 2];
 
-    // Get vertex stride (6 for pos+normal, 8 for pos+normal+uv)
+    // Get vertex stride (6 pos+normal, 8 +uv, 9 +alpha, 12 +rgba)
     const unsigned int stride = hit_data->vertex_stride;
 
-    // Vertices are interleaved: [px, py, pz, nx, ny, nz, (u, v)] = stride floats per vertex
+    // Vertices are interleaved: [px, py, pz, nx, ny, nz, (u, v, (alpha | r, g, b, a))] = stride floats
     const float* v0 = &hit_data->vertices[idx0 * stride];
     const float* v1 = &hit_data->vertices[idx1 * stride];
     const float* v2 = &hit_data->vertices[idx2 * stride];
@@ -74,16 +105,8 @@ __device__ TriangleGeometry getTriangleGeometry(const TriangleHitGroupData* hit_
         );
     }
 
-    // Interpolate per-vertex alpha if available (stride >= 9)
-    // Alpha is at offset 8 within each vertex
-    // Default to 1.0 (fully opaque) if not present
-    float vertex_alpha = 1.0f;
-    if (stride >= VERTEX_STRIDE_WITH_ALPHA) {
-        vertex_alpha = w * v0[8] + u * v1[8] + v * v2[8];
-    }
-    // Store in a global variable that material function can access
-    // Note: We'll pass this through the material function parameter
-    geom.vertex_alpha = vertex_alpha;
+    // Per-vertex alpha (stride >= 9) and RGBA (stride 12); opaque white if not present
+    interpolateVertexColour(v0, v1, v2, w, u, v, stride, geom.vertex_alpha, geom.vertex_rgba);
 
     // Determine if ray is entering or exiting (front face = entering)
     geom.entering = (dot(ray_direction, normal) < 0.0f);
@@ -152,12 +175,7 @@ __device__ TriangleGeometry getTriangleGeometry(
         );
     }
 
-    float vertex_alpha = 1.0f;
-    if (stride >= VERTEX_STRIDE_WITH_ALPHA) {
-        vertex_alpha =
-            w * v0[8] + u * v1[8] + v * v2[8];
-    }
-    geom.vertex_alpha = vertex_alpha;
+    interpolateVertexColour(v0, v1, v2, w, u, v, stride, geom.vertex_alpha, geom.vertex_rgba);
 
     geom.entering = (dot(ray_direction, normal) < 0.0f);
     geom.normal = geom.entering
@@ -178,7 +196,9 @@ __device__ TriangleGeometry getTriangleGeometry(
  * @param uv_coords UV coordinates for texture sampling
  * @param vertex_stride Vertex stride (determines UV availability)
  * @param vertex_alpha Per-vertex alpha from interpolation (1.0 if not present)
- * @param color Output: RGBA material color (alpha multiplied with vertex_alpha)
+ * @param vertex_rgb Per-vertex colour of a stride-12 mesh ((1, 1, 1) otherwise); multiplies the
+ *        colour after the texture
+ * @param color Output: RGBA material color (rgb multiplied with vertex_rgb, alpha with vertex_alpha)
  * @param ior Output: Index of refraction
  * @param roughness Output: Roughness (0=mirror, 1=diffuse)
  * @param metallic Output: Metallic (0=dielectric, 1=metal)
@@ -192,6 +212,7 @@ __device__ void getTriangleMaterial(
     const float2& uv_coords,
     unsigned int vertex_stride,
     float vertex_alpha,
+    const float3& vertex_rgb,
     float4& color,
     float& ior,
     float& roughness,
@@ -238,6 +259,11 @@ __device__ void getTriangleMaterial(
         out_cauchy_a = ior;
         out_cauchy_b = 0.0f;
     }
+
+    // The per-vertex colour tints the material colour, after the texture lookup
+    color.x *= vertex_rgb.x;
+    color.y *= vertex_rgb.y;
+    color.z *= vertex_rgb.z;
 
     // Multiply material alpha with per-vertex alpha (for fractional level rendering)
     // vertex_alpha = 1.0 for vertices without alpha channel (stride < 9)
@@ -316,6 +342,7 @@ extern "C" __global__ void __closesthit__triangle() {
     getTriangleMaterial(
         hit_data, geom.uv_coords,
         active_vertex_stride, geom.vertex_alpha,
+        make_float3(geom.vertex_rgba.x, geom.vertex_rgba.y, geom.vertex_rgba.z),
         mesh_color, mesh_ior, roughness, metallic,
         specular, film_thickness, mesh_emission, cauchy_a, cauchy_b
     );
@@ -378,7 +405,7 @@ extern "C" __global__ void __closesthit__triangle() {
     // Handle coverage alpha (fractional transparency rendering).
     // Two cases use this diffuse-blend path:
     //
-    // 1. Per-vertex alpha channel in mesh (stride >= 9): merged fractional meshes for
+    // 1. Per-vertex alpha channel in mesh (stride 9 or 12): merged fractional meshes for
     //    sponge-volume, sponge-surface, and tesseract-sponge. Blend factor = vertex_alpha.
     //
     // 2. IAS mode with fractional material alpha: cube-sponge ghost instances whose base
@@ -399,7 +426,9 @@ extern "C" __global__ void __closesthit__triangle() {
     //    including an opaque material of any IOR (shaded as opaque, then blended) and a
     //    refractive one (refractive blend below), e.g. a fractional 4D sponge's glass hole caps.
     const bool is_refractive = mesh_ior > MaterialConstants::IOR_REFRACTIVE_MIN;  // same threshold used in caustics and IAS setup
-    const bool has_vertex_alpha_channel = active_vertex_stride >= VERTEX_STRIDE_WITH_ALPHA;
+    // Strides 9 (alpha) and 12 (rgba) both carry a per-vertex alpha; geom.vertex_alpha is it.
+    const bool has_vertex_alpha_channel = active_vertex_stride == VERTEX_STRIDE_WITH_ALPHA
+        || active_vertex_stride == VERTEX_STRIDE_WITH_RGBA;
     const bool is_opaque_material = mesh_alpha >= ALPHA_FULLY_OPAQUE_THRESHOLD;
     // Legacy alpha-as-coverage: vertex alpha, or a non-refractive IAS instance's material alpha.
     const float alpha_coverage = has_vertex_alpha_channel ? geom.vertex_alpha
@@ -599,6 +628,40 @@ extern "C" __global__ void __closesthit__triangle() {
     }
 }
 
+// The stride-12 per-vertex RGBA of the current hit, (1, 1, 1, 1) for any other stride, read from
+// the same buffers as currentTriangleGeometry. Shadow rays tint and fade by it like camera rays.
+__device__ float4 currentVertexRgba() {
+    const float* vertices;
+    const unsigned int* indices;
+    unsigned int stride;
+    const InstanceMaterial* mat = (params.use_ias && params.instance_materials)
+        ? &params.instance_materials[optixGetInstanceId()] : nullptr;
+    if (mat && mat->vertices && mat->indices) {
+        vertices = mat->vertices; indices = mat->indices; stride = mat->vertex_stride;
+    } else {
+        const TriangleHitGroupData* hit_data =
+            reinterpret_cast<const TriangleHitGroupData*>(optixGetSbtDataPointer());
+        vertices = hit_data->vertices; indices = hit_data->indices; stride = hit_data->vertex_stride;
+    }
+    if (stride < VERTEX_STRIDE_WITH_RGBA) return make_float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    const unsigned int prim_idx = optixGetPrimitiveIndex();
+    const float2 barycentrics = optixGetTriangleBarycentrics();
+    const float* v0 = &vertices[indices[prim_idx * 3 + 0] * stride];
+    const float* v1 = &vertices[indices[prim_idx * 3 + 1] * stride];
+    const float* v2 = &vertices[indices[prim_idx * 3 + 2] * stride];
+    float alpha;
+    float4 rgba;
+    interpolateVertexColour(v0, v1, v2, 1.0f - barycentrics.x - barycentrics.y, barycentrics.x,
+                            barycentrics.y, stride, alpha, rgba);
+    return rgba;
+}
+
+// A material colour multiplied by a per-vertex RGBA: rgb tints, alpha scales opacity.
+__device__ float4 tintedBy(const float4& colour, const float4& rgba) {
+    return make_float4(colour.x * rgba.x, colour.y * rgba.y, colour.z * rgba.z, colour.w * rgba.w);
+}
+
 // The current hit's geometry, read as __closesthit__triangle reads it: from the instance's own
 // buffers in IAS mode, else from the SBT hit group.
 __device__ TriangleGeometry currentTriangleGeometry() {
@@ -621,6 +684,7 @@ extern "C" __global__ void __anyhit__triangle_shadow() {
     float4 material_color;
     float material_ior;
     getInstanceMaterial(material_color, material_ior);
+    material_color = tintedBy(material_color, currentVertexRgba());
 
     // Glass that bends the light of the ray's light (caustics off, optix-jni#132) casts the
     // physical shadow of the transparent-shadows model whether or not that mode is on.
@@ -671,5 +735,6 @@ extern "C" __global__ void __closesthit__triangle_shadow() {
     float4 material_color;
     float material_ior;
     getInstanceMaterial(material_color, material_ior);
+    material_color = tintedBy(material_color, currentVertexRgba());
     setShadowPayload(shadowOpacity(material_color.w, material_ior) * getInstanceCoverage(), material_color);
 }

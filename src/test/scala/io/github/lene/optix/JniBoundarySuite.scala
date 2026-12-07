@@ -106,6 +106,16 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
     rejects[IllegalArgumentException]("updateCpuTriangleMeshNative", int(0), new Array[Float](21),
       int(3), Array(0, 1, 2), int(1), int(7))
 
+  "A vertex stride other than 6, 8, 9 or 12" should "be rejected, not read as a mesh" in:
+    Seq(0, 1, 5, 7, 10, 11, 13, 16, -6).foreach: stride =>
+      rejects[IllegalArgumentException]("setTriangleMeshNative", new Array[Float](Math.max(stride, 0) * 3),
+        int(3), Array(0, 1, 2), int(1), int(stride))
+      rejects[IllegalArgumentException]("updateCpuTriangleMeshNative", int(0),
+        new Array[Float](Math.max(stride, 0) * 3), int(3), Array(0, 1, 2), int(1), int(stride))
+
+  "Vertex stride 12 (position, normal, uv, rgba)" should "be accepted" in:
+    accepts("setTriangleMeshNative", new Array[Float](36), int(3), Array(0, 1, 2), int(1), int(12))
+
   "An unregistered custom-geometry typeId" should "be rejected, not index past the SBT" in:
     val box = new Array[Float](3)
     rejects[IllegalArgumentException]("addCustomGeometryInstanceNative", int(0), box, box,

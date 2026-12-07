@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `IllegalArgumentException` naming the problem, as is a leaf that is a projected 4D mesh: leaves
   must be static, as a refit every frame would leave the sub-IASes' bounds stale. Binary
   compatible: new methods and types only; `addRecursiveIASSpongeInstance` is unchanged.
+- Triangle meshes accept vertex stride 12, `pos(3) normal(3) uv(2) r g b a`: a per-vertex RGBA,
+  interpolated barycentrically, that multiplies the material's colour (after the texture lookup)
+  and alpha (lene/menger#192). Alpha 0 is transparent, 1 opaque. It applies to the camera
+  shading, glass absorption, the shadow rays and the caustic photons. Strides 6, 8 and 9 render
+  bit-identically to before; any other stride is still rejected. The native entry takes it now;
+  the public `addTriangleMesh(TriangleMeshData)` takes it once menger-common's `TriangleMeshData`
+  does.
 
 ## [0.5.9] - 2026-11-29
 

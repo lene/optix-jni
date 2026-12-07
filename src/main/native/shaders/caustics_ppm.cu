@@ -1006,10 +1006,13 @@ extern "C" __global__ void __closesthit__photon() {
                 -geom.normal.z);
         ior_material =
             params.instance_materials[inst_id].ior;
+        // The stride-12 per-vertex RGBA tints and fades the glass (1 for other strides)
+        const float vertex_rgba[4] = {
+            geom.vertex_rgba.x, geom.vertex_rgba.y, geom.vertex_rgba.z, geom.vertex_rgba.w};
         for (int i = 0; i < 4; i++)
             glass_color[i] =
                 params.instance_materials[inst_id]
-                    .color[i];
+                    .color[i] * vertex_rgba[i];
         glass_scale = 1.0f;
     } else if (primitive_type == OPTIX_PRIMITIVE_TYPE_ROUND_CUBIC_BSPLINE) {
         outward_normal = computeCurveNormalWorld();

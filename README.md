@@ -183,6 +183,24 @@ rejected, as the refit would leave the sub-IASes' bounds stale.
 
 `alpha = 0.0` → fully transparent. `alpha = 1.0` → fully opaque.
 
+### Triangle mesh vertex formats
+
+A triangle mesh is interleaved floats per vertex; the native entry accepts these strides:
+
+| Stride | Layout | Notes |
+|---|---|---|
+| 6 | `pos(3) normal(3)` | no texture coordinates |
+| 8 | `pos(3) normal(3) uv(2)` | the usual format |
+| 9 | `pos(3) normal(3) uv(2) alpha(1)` | per-vertex alpha, used for fractional-level coverage |
+| 12 | `pos(3) normal(3) uv(2) r g b a` | per-vertex RGBA that multiplies the material |
+
+With stride 12 the RGBA is interpolated barycentrically, like normals and uvs. It multiplies the
+material colour (after the texture lookup) and the material alpha, so white opaque vertices render
+as stride 8 does. Alpha 0 is transparent and 1 opaque. It tints and fades the shading, the glass
+absorption, the shadow the mesh casts and the caustic photons that cross it. Any other stride is
+rejected with an `IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts
+stride 12 once menger-common's `TriangleMeshData` does.
+
 ### OptiX denoiser
 
 Denoising is opt-in. `OptiXRenderer.setDenoisingEnabled(true)` renders the

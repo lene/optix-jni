@@ -259,7 +259,7 @@ struct InstanceMaterial {
     // Populated for triangle instances; nullptr/0 for spheres/cylinders
     float* vertices;            // Device pointer to vertex data
     unsigned int* indices;      // Device pointer to index data
-    unsigned int vertex_stride; // Floats per vertex (6, 8, or 9)
+    unsigned int vertex_stride; // Floats per vertex (6, 8, 9, or 12)
     // How much of the instance is present (0..1, default 1), separate from color[3]: for a
     // refractive material alpha is absorption, so it can't fade an instance (menger#56).
     float coverage;
@@ -319,11 +319,16 @@ enum MaterialType {
 constexpr unsigned int MAX_TEXTURES = 32;
 
 // Vertex format constants (Sprint 7: UV coordinates)
-// Vertices can be either 6 floats (pos + normal) or 8 floats (pos + normal + uv)
+// Vertices are 6 floats (pos + normal), 8 (+ uv), 9 (+ alpha) or 12 (+ rgba)
 constexpr unsigned int VERTEX_STRIDE_NO_UV = 6;    // 6 floats: pos(3) + normal(3)
 constexpr unsigned int VERTEX_STRIDE_WITH_UV = 8;  // 8 floats: pos(3) + normal(3) + uv(2)
 constexpr unsigned int VERTEX_STRIDE_WITH_ALPHA = 9;  // 9 floats: pos(3) + normal(3) + uv(2) + alpha(1)
-
+// 12 floats: pos(3) + normal(3) + uv(2) + rgba(4). The RGBA multiplies the material's colour and
+// alpha (lene/menger#192); alpha 0 = transparent, 1 = opaque.
+constexpr unsigned int VERTEX_STRIDE_WITH_RGBA = 12;
+// Float offsets within a vertex (alpha: stride 9; rgba: stride 12)
+constexpr unsigned int VERTEX_OFFSET_ALPHA = 8;
+constexpr unsigned int VERTEX_OFFSET_RGBA = 8;
 // Light source types
 enum class LightType {
     DIRECTIONAL = 0,  // Parallel rays from infinity (sun-like), no distance attenuation
@@ -370,7 +375,7 @@ struct TriangleMeshData {
 struct TriangleHitGroupData {
     float* vertices;              // Device pointer to vertex data
     unsigned int* indices;        // Device pointer to index data
-    unsigned int vertex_stride;   // Floats per vertex (6 or 8)
+    unsigned int vertex_stride;   // Floats per vertex (6, 8, 9, or 12)
     float color[4];               // Material color (RGBA)
     float ior;                    // Index of refraction
     cudaTextureObject_t base_color_texture;  // 0 if no texture

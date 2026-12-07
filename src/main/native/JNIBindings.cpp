@@ -908,7 +908,8 @@ JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_addPlaneCheckerCo
  * @param numVertices Number of vertices
  * @param indices Triangle indices array (3 per triangle, as unsigned ints)
  * @param numTriangles Number of triangles
- * @param vertexStride Floats per vertex (6 for pos+normal, 8 for pos+normal+uv, 9 for pos+normal+uv+alpha)
+ * @param vertexStride Floats per vertex (6 for pos+normal, 8 for pos+normal+uv, 9 for
+ *        pos+normal+uv+alpha, 12 for pos+normal+uv+rgba)
  * @return the new mesh's index (>= 0), or -1 on native failure
  */
 JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_setTriangleMeshNative(
@@ -930,14 +931,9 @@ JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_setTriangleMeshNa
             return -1;
         }
 
-        // Validate vertex stride (6, 8, or 9)
-        if (vertexStride != 6 && vertexStride != 8 && vertexStride != 9) {
-            throwException(env, "java/lang/IllegalArgumentException", "vertexStride must be 6, 8, or 9");
-            return -1;
-        }
-
         // Null, length and size checks in 64 bits (optix-jni#68, #69).
-        if (!jni_checks::requireLength(env, vertices, "vertices", {numVertices, vertexStride},
+        if (!jni_checks::requireVertexStride(env, vertexStride) ||
+            !jni_checks::requireLength(env, vertices, "vertices", {numVertices, vertexStride},
                                        "numVertices * vertexStride") ||
             !jni_checks::requireLength(env, indices, "indices", {numTriangles, 3},
                                        "numTriangles * 3")) {
