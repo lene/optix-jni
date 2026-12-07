@@ -1006,10 +1006,13 @@ extern "C" __global__ void __closesthit__photon() {
                 -geom.normal.z);
         ior_material =
             params.instance_materials[inst_id].ior;
+        // The stride-12 per-vertex RGBA tints and fades the glass (1 for other strides)
+        const float vertex_rgba[4] = {
+            geom.vertex_rgba.x, geom.vertex_rgba.y, geom.vertex_rgba.z, geom.vertex_rgba.w};
         for (int i = 0; i < 4; i++)
             glass_color[i] =
                 params.instance_materials[inst_id]
-                    .color[i];
+                    .color[i] * vertex_rgba[i];
         glass_scale = 1.0f;
     } else if (primitive_type == OPTIX_PRIMITIVE_TYPE_ROUND_CUBIC_BSPLINE) {
         outward_normal = computeCurveNormalWorld();
@@ -1477,11 +1480,19 @@ extern "C" __global__ void __raygen__caustics_radiance() {
     // it stands for, and a flat pane of glass returned 0.39 of the light it passes where it must
     // return 0.9 (menger#150). albedo = hp.weight, captured at hit-point creation.
     const float blend = directLightBlend();
-    const float3 radiance = make_float3(
+    const float3 physical_radiance = make_float3(
         hp.weight[0] * blend * hp.flux[0] / denom,
         hp.weight[1] * blend * hp.flux[1] / denom,
         hp.weight[2] * blend * hp.flux[2] / denom
     );
+    // setCausticsIntensity: an artistic scale of the caustic alone, applied before the tone map
+    // like the light it stands for. At the default 1 the radiance is left untouched, so every
+    // render that does not ask for more or less caustic stays bit-identical.
+    const float intensity = params.caustics.intensity;
+    const float3 radiance = (intensity == 1.0f)
+        ? physical_radiance
+        : make_float3(physical_radiance.x * intensity, physical_radiance.y * intensity,
+                      physical_radiance.z * intensity);
 
     // P4: composite the caustic using the SAME global tone map as the rest of the frame, then
     // add it in display space. The private exponential map (exposure 0.06) + screen blend that
@@ -1511,6 +1522,23 @@ extern "C" __global__ void __raygen__caustics_radiance() {
         // Atomic max for non-negative floats: standard CUDA idiom (IEEE-754 bit ordering).
         atomicMax(reinterpret_cast<int*>(&params.caustics.stats->max_caustic_brightness),
                   __float_as_int(caustic_brightness));
+    }
+
+    // Denoising (optix-jni#140): the denoise path accumulates and denoises params.linear_color,
+    // which the primary pass filled in this frame (display values, tone mapped already), and
+    // builds the final image from it, overwriting params.image. The caustic is added to it the
+    // same way it is added to the image below, once per frame like the image: it goes through
+    // the accumulation, the denoiser and the final conversion with everything else. Each pixel
+    // has at most one hit point, so the read-modify-write cannot race.
+    if (params.linear_color) {
+        const unsigned int linear_idx = hp.pixel_y * params.image_width + hp.pixel_x;
+        const float4 linear = params.linear_color[linear_idx];
+        params.linear_color[linear_idx] = make_float4(
+            fminf(linear.x + mapped.x, 1.0f),
+            fminf(linear.y + mapped.y, 1.0f),
+            fminf(linear.z + mapped.z, 1.0f),
+            linear.w
+        );
     }
 
     // Write back to image buffer

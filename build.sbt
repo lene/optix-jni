@@ -1,7 +1,7 @@
 import com.github.sbt.jni.build.CMakeWithoutVersionBug
 
 name := "optix-jni"
-version := "0.5.9"
+version := "0.5.10"
 scalaVersion := "3.8.3"
 
 enablePlugins(JniNative, JniJavah)
@@ -205,7 +205,7 @@ Test / testOptions += Tests.Argument(
 )
 
 libraryDependencies ++= Seq(
-  "io.github.lene" %% "menger-common" % "0.4.1",
+  "io.github.lene" %% "menger-common" % "0.4.2",
   "com.typesafe.scala-logging" %% "scala-logging" % "3.9.6",
   "ch.qos.logback" % "logback-classic" % "1.5.32",
   "org.scalatest" %% "scalatest" % "3.2.20" % Test,

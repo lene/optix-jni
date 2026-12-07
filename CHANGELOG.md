@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.10] - 2026-12-07
+
+### Added
+
+- `OptiXRenderer.setCausticsIntensity(intensity)` scales the radiance of the caustics alone, so a
+  scene can have more or less caustic than the physical one without changing the photon count
+  (lene/menger#66, F69). It takes a factor in (0, 100] and throws `IllegalArgumentException`
+  for anything else. The default 1 leaves the radiance untouched: renders that never call it are
+  bit-identical to before. It is a setting of its own, kept across `setCaustics`, `disableCaustics`
+  and `setCausticsConfig`, and forgotten, like every setting, by `reinitialize`. A binary-compatible
+  addition: `CausticsConfig` in menger-common is unchanged.
+- `OptiXRenderer.addNestedInstance(nodes, root, transform, material, textureIndex)`: a nested
+  instance acceleration structure built from a DAG of distinct nodes, added as one top-level
+  instance (lene/menger#210). A node is a `NestedNode.Leaf` (any uploaded mesh, so leaves may
+  differ) or a `NestedNode.Inner` with one transform per child; nodes come children first. Each
+  distinct node is built once, so a DAG with 42 nodes per level costs 42 sub-IASes per level, not
+  20^level. The root may be 14 layers deep, like a recursive sponge's level. An invalid DAG is an
+  `IllegalArgumentException` naming the problem, as is a leaf that is a projected 4D mesh: leaves
+  must be static, as a refit every frame would leave the sub-IASes' bounds stale. Binary
+  compatible: new methods and types only; `addRecursiveIASSpongeInstance` is unchanged.
+- Triangle meshes accept vertex stride 12, `pos(3) normal(3) uv(2) r g b a`: a per-vertex RGBA,
+  interpolated barycentrically, that multiplies the material's colour (after the texture lookup)
+  and alpha (lene/menger#192). Alpha 0 is transparent, 1 opaque. It applies to the camera
+  shading and the shadow rays; a caustic photon crossing a glass face is tinted by it and has its
+  absorption scaled by the alpha (it is not faded). It is for static and CPU meshes, including
+  leaves of a nested instance; 4D meshes projected on the GPU stay stride 8. A stride-8 mesh
+  renders bit-identically to before (verified by the SHA of a render against the build without
+  stride 12); strides 6 and 9 run the same expressions as before (checked by reading, not by a
+  render). Any other stride is still rejected. The public `addTriangleMesh(TriangleMeshData)`
+  takes it with menger-common 0.4.2, whose `TriangleMeshData` accepts stride 12 and builds such a
+  mesh with `TriangleMeshData.withColours(mesh, rgba)`.
+
+### Changed
+
+- The menger-common dependency is 0.4.2 (it was 0.4.1) (lene/menger#192).
+
+### Fixed
+
+- Caustics now show with denoising on (lene/optix-jni#140). The denoise path accumulates and
+  denoises a linear colour buffer that only the primary pass wrote, and builds the final image
+  from it, so the caustic pass's addition to the image was thrown away: a denoised render had no
+  caustics, and `setCausticsIntensity` changed nothing. The caustic radiance pass now adds the
+  caustic to that buffer as well, once per frame and tone mapped once, like the image. Renders
+  without denoising are unchanged.
+
 ## [0.5.9] - 2026-11-29
 
 ### Changed
@@ -1196,6 +1241,7 @@ correlation with the reference rose from 0.11 (broken) to 0.86 (> 0.8 target).
 - Initial public release as standalone GPU ray tracing library (Sprint 25/26)
 - Zero Menger-specific types — general-purpose OptiX JNI bindings
 
+[0.5.10]: https://github.com/lene/optix-jni/compare/0.5.9...0.5.10
 [0.5.9]: https://github.com/lene/optix-jni/compare/0.5.8...0.5.9
 [0.5.8]: https://github.com/lene/optix-jni/compare/0.5.7...0.5.8
 [0.5.7]: https://github.com/lene/optix-jni/compare/0.5.6...0.5.7

@@ -106,6 +106,17 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
     rejects[IllegalArgumentException]("updateCpuTriangleMeshNative", int(0), new Array[Float](21),
       int(3), Array(0, 1, 2), int(1), int(7))
 
+  "A vertex stride other than 6, 8, 9 or 12" should "be rejected, not read as a mesh" in:
+    Seq(0, 1, 5, 7, 10, 11, 13, 16, -6).foreach: stride =>
+      rejects[IllegalArgumentException]("setTriangleMeshNative", new Array[Float](Math.max(stride, 0) * 3),
+        int(3), Array(0, 1, 2), int(1), int(stride))
+      rejects[IllegalArgumentException]("updateCpuTriangleMeshNative", int(0),
+        new Array[Float](Math.max(stride, 0) * 3), int(3), Array(0, 1, 2), int(1), int(stride))
+
+  "Vertex stride 12 (position, normal, uv, rgba)" should "be accepted" in:
+    accepts("setTriangleMeshNative", new Array[Float](36), int(3), Array(0, 1, 2), int(1), int(12))
+    accepts("updateCpuTriangleMeshNative", int(0), new Array[Float](36), int(3), Array(0, 1, 2), int(1), int(12))
+
   "An unregistered custom-geometry typeId" should "be rejected, not index past the SBT" in:
     val box = new Array[Float](3)
     rejects[IllegalArgumentException]("addCustomGeometryInstanceNative", int(0), box, box,
@@ -140,6 +151,12 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
       float(0.7f))
     rejects[IllegalArgumentException]("setCaustics", bool(true), int(1000), int(Int.MaxValue),
       float(1f), float(0.7f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(0f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(-1f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(Float.NaN))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(Float.PositiveInfinity))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(100.5f))
+    rejects[IllegalArgumentException]("setCausticsIntensityNative", float(java.lang.Float.MIN_NORMAL / 2))
     rejects[IllegalArgumentException]("addPlaneNative", int(3), bool(true), float(0f))
     rejects[IllegalArgumentException]("addPlaneSolidColorNative", int(-1), bool(true), float(0f),
       float(1f), float(1f), float(1f))
@@ -158,6 +175,8 @@ class JniBoundarySuite extends AnyFlatSpec with Matchers with RendererFixture:
     accepts("setAntialiasing", bool(false), int(0), float(0f))
     accepts("setAntialiasing", bool(true), int(4), float(1f))
     accepts("setCaustics", bool(false), int(0), int(0), float(0f), float(0f))
+    accepts("setCausticsIntensityNative", float(1f))
+    accepts("setCausticsIntensityNative", float(100f))
     accepts("addPlaneNative", int(2), bool(true), float(0f))
 
   // ---- #71: dispose during render ----

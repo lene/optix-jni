@@ -33,6 +33,7 @@ low-level `NativeOptiXApi` for advanced users.
 | `setMaxRayDepth(depth)` | Keep | |
 | `setMinRayWeight(weight)` | Add (optix-jni#118) | Cutoff for radiance rays that carry too little light; default 1/256, 0 = off |
 | `setCaustics(...)` | Keep | |
+| `setCausticsIntensity(intensity)` | Add (lene/menger#66) | Scale of the caustic radiance, (0, 100], default 1 = physical |
 | `renderWithStats(width, height)` | Keep | |
 | `removeInstance(instanceId)` | Keep | |
 | `clearAllInstances()` | Keep | |

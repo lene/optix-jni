@@ -436,6 +436,7 @@ TEST(CausticsDataTest, CausticsParamsContainsExpectedFields) {
     params.iterations = 10;
     params.initial_radius = 0.1f;
     params.alpha = 0.7f;
+    params.intensity = RayTracingConstants::DEFAULT_CAUSTICS_INTENSITY;
     params.current_iteration = 0;
     params.grid_resolution = 128;
     params.total_photons_traced = 0;
@@ -445,6 +446,7 @@ TEST(CausticsDataTest, CausticsParamsContainsExpectedFields) {
     EXPECT_EQ(params.iterations, 10);
     EXPECT_FLOAT_EQ(params.initial_radius, 0.1f);
     EXPECT_FLOAT_EQ(params.alpha, 0.7f);
+    EXPECT_FLOAT_EQ(params.intensity, 1.0f);
     EXPECT_EQ(params.current_iteration, 0u);
     EXPECT_EQ(params.grid_resolution, 128u);
     EXPECT_EQ(params.total_photons_traced, 0u);

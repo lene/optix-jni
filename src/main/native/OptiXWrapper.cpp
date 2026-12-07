@@ -25,6 +25,8 @@
 #include <vector>
 #include <map>
 #include <functional>
+#include <iterator>
+#include <stdexcept>
 #include <optix.h>
 #include <optix_function_table_definition.h>
 #include <optix_stubs.h>
@@ -63,6 +65,58 @@ void replaceDevice(CUdeviceptr& current, DeviceBuffer& replacement) {
 
 CUdeviceptr devicePointer(const DeviceBuffer& buffer) {
     return reinterpret_cast<CUdeviceptr>(buffer.get());
+}
+
+// The device buffers of one instance acceleration structure built over an instance array: the
+// array itself and the IAS output. Both must live as long as a traversal can reach the IAS.
+struct IASBuffers {
+    OptixTraversableHandle handle = 0;
+    CUdeviceptr d_output_buffer = 0;
+    CUdeviceptr d_instances_buffer = 0;
+    size_t bytes = 0;  // both buffers, for the nested-IAS test counters
+};
+
+// Builds an IAS over `instances`; the caller synchronizes the device before the IAS is traversed.
+// Nothing leaks if a step throws.
+IASBuffers buildInstanceArrayIAS(const OptiXContext& context, const std::vector<OptixInstance>& instances) {
+    DeviceBuffer d_instances = uploadToDevice(instances.data(), instances.size() * sizeof(OptixInstance));
+
+    OptixBuildInput build_input = {};
+    build_input.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
+    build_input.instanceArray.instances = devicePointer(d_instances);
+    build_input.instanceArray.numInstances = static_cast<unsigned int>(instances.size());
+
+    OptixAccelBuildOptions accel_options = {};
+    accel_options.buildFlags = OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
+    accel_options.operation = OPTIX_BUILD_OPERATION_BUILD;
+
+    OptixAccelBufferSizes sizes;
+    OPTIX_CHECK(optixAccelComputeMemoryUsage(context.getContext(), &accel_options, &build_input, 1, &sizes));
+
+    DeviceBuffer d_temp = allocateDevice(sizes.tempSizeInBytes);
+    DeviceBuffer d_output = allocateDevice(sizes.outputSizeInBytes);
+
+    IASBuffers built;
+    OPTIX_CHECK(optixAccelBuild(
+        context.getContext(), 0, &accel_options, &build_input, 1,
+        devicePointer(d_temp), sizes.tempSizeInBytes,
+        devicePointer(d_output), sizes.outputSizeInBytes,
+        &built.handle, nullptr, 0));
+
+    built.bytes = sizes.outputSizeInBytes + instances.size() * sizeof(OptixInstance);
+    built.d_output_buffer = reinterpret_cast<CUdeviceptr>(d_output.release());
+    built.d_instances_buffer = reinterpret_cast<CUdeviceptr>(d_instances.release());
+    return built;
+}
+
+// Frees the buffers of sub-IASes and empties the list. Callers make sure no render still runs.
+template <typename Buffers>
+void releaseIASBuffers(Buffers& buffers) {
+    for (const auto& ias : buffers) {
+        cudaFree(reinterpret_cast<void*>(ias.d_output_buffer));
+        cudaFree(reinterpret_cast<void*>(ias.d_instances_buffer));
+    }
+    buffers.clear();
 }
 
 // The GAS of a triangle mesh built from the given buffers. It touches nothing but what it
@@ -285,12 +339,34 @@ struct OptiXWrapper::Impl {
 
     // Sub-IAS lifetime storage for recursive-IAS Menger sponges (Sprint 18.4).
     // Each entry owns one nested IAS layer's instance buffer + IAS output buffer.
-    struct SubIASData {
-        OptixTraversableHandle handle = 0;
-        CUdeviceptr d_output_buffer = 0;
-        CUdeviceptr d_instances_buffer = 0;
-    };
+    using SubIASData = IASBuffers;
     std::vector<SubIASData> sub_ias_buffers;
+
+    // Nested IAS instances (lene/menger#210): the DAG, and the sub-IASes built from it for the
+    // instance ids of the last IAS build. The ids (the instance's own, and the extra material
+    // slots after the active instances, one per leaf mesh other than the root's) are only known
+    // when the IAS is built, so the sub-IASes are built then and kept while the key (those ids and
+    // the leaf GAS handles) stays the same.
+    struct NestedInstance {
+        size_t instance_index = 0;          // into instances
+        nested_ias::Dag dag;
+        int root_mesh = 0;                  // the instance's own mesh slot (first leaf mesh)
+        std::vector<int> aux_meshes;        // the other distinct leaf meshes, ascending
+        unsigned int root_id = 0;           // instance id of the instance, from the last refresh
+        unsigned int aux_base = 0;          // id of aux_meshes[0]'s material slot
+        OptixTraversableHandle root_handle = 0;
+        std::vector<SubIASData> sub_ias;
+        std::vector<unsigned long long> built_key;
+    };
+    std::vector<NestedInstance> nested_instances;
+    unsigned long nested_sub_ias_builds = 0;   // counter for tests (nestedSubIASStats)
+    // Replaced sub-IASes: the live IAS may still point at them until the next build succeeds.
+    std::vector<SubIASData> retired_sub_ias;
+
+    // The instance id whose material slot holds `mesh`'s buffers for this nested instance.
+    static unsigned int nestedSlot(const NestedInstance& nested, int mesh);
+    // Builds the sub-IASes of `nested` bottom-up, one per distinct reachable inner node.
+    std::vector<SubIASData> buildNestedSubIAS(const NestedInstance& nested, OptixTraversableHandle& root);
 
     Impl()
         : pipeline_manager(optix_context)
@@ -665,6 +741,10 @@ void OptiXWrapper::setMinRayWeight(float weight) {
 
 void OptiXWrapper::setCaustics(bool enabled, int photonsPerIter, int iterations, float initialRadius, float alpha) {
     impl->config.setCaustics(enabled, photonsPerIter, iterations, initialRadius, alpha);
+}
+
+void OptiXWrapper::setCausticsIntensity(float intensity) {
+    impl->config.setCausticsIntensity(intensity);
 }
 
 int OptiXWrapper::setTriangleMesh(
@@ -1491,6 +1571,9 @@ void OptiXWrapper::buildIAS() {
         return;
     }
 
+    // Nested instances: bring their sub-IASes in line with the ids assigned below.
+    refreshNestedInstances();
+
     // Build OptixInstance and InstanceMaterial arrays from active instances
     std::vector<OptixInstance> optix_instances;
     std::vector<InstanceMaterial> materials;
@@ -1565,7 +1648,22 @@ void OptiXWrapper::buildIAS() {
 
     if (optix_instances.empty()) {
         impl->use_ias = false;
+        releaseIASBuffers(impl->retired_sub_ias);  // nothing traverses the old IAS any more
         return;
+    }
+
+    // One extra material slot per leaf mesh a nested instance has besides its own: the instance
+    // material, with that mesh's buffers. The leaf instances of the nested IAS carry these ids.
+    for (const auto& nested : impl->nested_instances) {
+        if (!impl->instances[nested.instance_index].active) continue;
+        for (int mesh : nested.aux_meshes) {
+            InstanceMaterial slot = materials[nested.root_id];
+            const auto& leaf = impl->triangle_meshes[static_cast<size_t>(mesh)];
+            slot.vertices = reinterpret_cast<float*>(leaf.d_vertices);
+            slot.indices = reinterpret_cast<unsigned int*>(leaf.d_indices);
+            slot.vertex_stride = leaf.vertex_stride;
+            materials.push_back(slot);
+        }
     }
 
     // optix-jni#66: the same instances, only transforms/visibility or material fields changed --
@@ -1676,6 +1774,7 @@ void OptiXWrapper::buildIAS() {
     replaceDevice(impl->d_custom_geometry_data, new_custom_data);
     impl->custom_geometry_stride = new_custom_stride;
     impl->ias_handle = new_handle;
+    releaseIASBuffers(impl->retired_sub_ias);  // the new IAS no longer points at them
 
     impl->use_ias = true;
     impl->ias_dirty = false;
@@ -2073,6 +2172,7 @@ void OptiXWrapper::render(int width, int height, unsigned char* output, RayStats
         params.caustics.iterations = impl->config.getCausticsIterations();
         params.caustics.initial_radius = impl->config.getCausticsInitialRadius();
         params.caustics.alpha = impl->config.getCausticsAlpha();
+        params.caustics.intensity = impl->config.getCausticsIntensity();
         params.caustics.current_iteration = 0;
         impl->computeCausticTargets(params.caustics);
         // 33.8: auto-tune the gather radius when the caller leaves it unset (<= 0 sentinel).
@@ -2448,6 +2548,19 @@ void OptiXWrapper::iasUpdateCounts(unsigned long& fullBuilds, unsigned long& inP
     inPlaceUpdates = impl->ias_in_place_updates;
 }
 
+void OptiXWrapper::nestedSubIASStats(unsigned long& built, unsigned long& live,
+                                     unsigned long& retired, unsigned long& heldBytes) const {
+    built = impl->nested_sub_ias_builds;
+    live = 0;
+    heldBytes = 0;
+    for (const auto& nested : impl->nested_instances) {
+        live += nested.sub_ias.size();
+        for (const auto& ias : nested.sub_ias) heldBytes += ias.bytes;
+    }
+    retired = impl->retired_sub_ias.size();
+    for (const auto& ias : impl->retired_sub_ias) heldBytes += ias.bytes;
+}
+
 bool OptiXWrapper::isCustomGeometryType(int typeId) const {
     return typeId >= GEOMETRY_TYPE_COUNT &&
         typeId < impl->pipeline_manager.geometryTypeCount();
@@ -2696,7 +2809,7 @@ const float (*getMengerGenerators())[12] {
 }
 
 constexpr int MENGER_GENERATOR_COUNT = 20;
-constexpr int MAX_RECURSIVE_IAS_LEVEL = 14;  // matches MAX_TRAVERSABLE_GRAPH_DEPTH = 16
+constexpr int MAX_RECURSIVE_IAS_LEVEL = nested_ias::kMaxHeight;  // one limit: MAX_TRAVERSABLE_GRAPH_DEPTH = 16
 
 }  // namespace
 
@@ -2729,44 +2842,8 @@ OptixTraversableHandle OptiXWrapper::buildSubIAS(
         oi.traversableHandle = child_handle;
     }
 
-    Impl::SubIASData sub;
-
-    size_t inst_size = num_transforms * sizeof(OptixInstance);
-    CUDA_CHECK(cudaMalloc(reinterpret_cast<void**>(&sub.d_instances_buffer), inst_size));
-    CUDA_CHECK(cudaMemcpy(reinterpret_cast<void*>(sub.d_instances_buffer),
-                          instances.data(), inst_size, cudaMemcpyHostToDevice));
-
-    OptixBuildInput build_input = {};
-    build_input.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
-    build_input.instanceArray.instances = sub.d_instances_buffer;
-    build_input.instanceArray.numInstances = num_transforms;
-
-    OptixAccelBuildOptions accel_options = {};
-    accel_options.buildFlags = OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
-    accel_options.operation = OPTIX_BUILD_OPERATION_BUILD;
-
-    OptixAccelBufferSizes sizes;
-    OPTIX_CHECK(optixAccelComputeMemoryUsage(
-        impl->optix_context.getContext(), &accel_options, &build_input, 1, &sizes));
-
-    CUdeviceptr d_temp = 0;
-    CUDA_CHECK(cudaMalloc(reinterpret_cast<void**>(&d_temp), sizes.tempSizeInBytes));
-    // CR-5(d): free the build-temp even if a later CUDA_CHECK/OPTIX_CHECK throws; .release() on success.
-    auto d_temp_guard = std::unique_ptr<void, decltype(&cudaFree)>(
-        reinterpret_cast<void*>(d_temp), cudaFree);
-    CUDA_CHECK(cudaMalloc(reinterpret_cast<void**>(&sub.d_output_buffer), sizes.outputSizeInBytes));
-
-    OPTIX_CHECK(optixAccelBuild(
-        impl->optix_context.getContext(), 0,
-        &accel_options, &build_input, 1,
-        d_temp, sizes.tempSizeInBytes,
-        sub.d_output_buffer, sizes.outputSizeInBytes,
-        &sub.handle, nullptr, 0));
-
-    d_temp_guard.release();
-    CUDA_CHECK(cudaFree(reinterpret_cast<void*>(d_temp)));
+    const Impl::SubIASData sub = buildInstanceArrayIAS(impl->optix_context, instances);
     CUDA_CHECK(cudaDeviceSynchronize());
-
     impl->sub_ias_buffers.push_back(sub);
     return sub.handle;
 }
@@ -2858,6 +2935,184 @@ int OptiXWrapper::addRecursiveIASSpongeInstance(
 
     int instanceId = static_cast<int>(impl->instances.size());
     impl->instances.push_back(inst);
+    impl->ias_dirty = true;
+
+    if (!impl->use_ias) {
+        impl->pipeline_built = false;
+    }
+    impl->use_ias = true;
+
+    return instanceId;
+}
+
+unsigned int OptiXWrapper::Impl::nestedSlot(const NestedInstance& nested, int mesh) {
+    if (mesh == nested.root_mesh) return nested.root_id;
+    const auto it = std::find(nested.aux_meshes.begin(), nested.aux_meshes.end(), mesh);
+    return nested.aux_base + static_cast<unsigned int>(it - nested.aux_meshes.begin());
+}
+
+std::vector<OptiXWrapper::Impl::SubIASData> OptiXWrapper::Impl::buildNestedSubIAS(
+    const NestedInstance& nested, OptixTraversableHandle& root) {
+
+    const nested_ias::Dag& dag = nested.dag;
+    std::vector<OptixTraversableHandle> handle_of(dag.nodeCount(), 0);
+    std::vector<SubIASData> built;
+    const std::vector<size_t> reachable = nested_ias::reachableFromRoot(dag);
+    built.reserve(reachable.size());  // push_back below must not throw after an IAS exists
+    try {
+        for (const size_t node : reachable) {
+            if (dag.isLeaf(node)) {
+                const auto mesh = static_cast<size_t>(dag.leaf_mesh[node]);
+                if (mesh >= triangle_meshes.size() || triangle_meshes[mesh].gas_handle == 0) {
+                    throw std::runtime_error("nested instance: leaf mesh " + std::to_string(mesh) +
+                                             " no longer has a GAS");
+                }
+                handle_of[node] = triangle_meshes[mesh].gas_handle;
+                continue;
+            }
+            std::vector<OptixInstance> node_instances;
+            for (size_t j = dag.childBegin(node); j < dag.childEnd(node); ++j) {
+                const auto child = static_cast<size_t>(dag.children[j]);
+                OptixInstance oi = {};
+                std::memcpy(oi.transform, &dag.transforms[12 * j], 12 * sizeof(float));
+                // optixGetInstanceId() is the id of the instance just above the mesh GAS: it picks
+                // the material slot (and the vertex buffers) of the hit. A leaf instance carries
+                // the slot of its mesh, an inner one the instance's own id (never read).
+                oi.instanceId = dag.isLeaf(child) ? nestedSlot(nested, dag.leaf_mesh[child]) : nested.root_id;
+                oi.sbtOffset = 0;  // the top-level instance carries the geometry-type offset
+                oi.visibilityMask = VISIBILITY_MASK_ALL;  // the top-level instance's mask decides
+                oi.flags = OPTIX_INSTANCE_FLAG_NONE;
+                oi.traversableHandle = handle_of[child];
+                node_instances.push_back(oi);
+            }
+            built.push_back(buildInstanceArrayIAS(optix_context, node_instances));
+            handle_of[node] = built.back().handle;
+            ++nested_sub_ias_builds;
+        }
+        CUDA_CHECK(cudaDeviceSynchronize());  // once, after the last sub-IAS
+    } catch (...) {
+        releaseIASBuffers(built);
+        throw;
+    }
+    root = handle_of[static_cast<size_t>(dag.root)];
+    return built;
+}
+
+void OptiXWrapper::refreshNestedInstances() {
+    auto& nested_all = impl->nested_instances;
+    if (nested_all.empty()) return;
+
+    // The ids buildIAS assigns: the active instances in order, then one slot per aux mesh.
+    std::vector<int> id_of(impl->instances.size(), -1);
+    unsigned int next_id = 0;
+    for (size_t i = 0; i < impl->instances.size(); ++i) {
+        if (impl->instances[i].active) id_of[i] = static_cast<int>(next_id++);
+    }
+
+    for (auto& nested : nested_all) {
+        auto& inst = impl->instances[nested.instance_index];
+        if (!inst.active) {
+            std::move(nested.sub_ias.begin(), nested.sub_ias.end(), std::back_inserter(impl->retired_sub_ias));
+            nested.sub_ias.clear();
+            nested.built_key.clear();
+            continue;
+        }
+        nested.root_id = static_cast<unsigned int>(id_of[nested.instance_index]);
+        nested.aux_base = next_id;
+        next_id += static_cast<unsigned int>(nested.aux_meshes.size());
+
+        // The slot base only matters to a DAG with extra slots: without them, instances added
+        // later must not rebuild its sub-IASes.
+        std::vector<unsigned long long> key = {nested.root_id};
+        if (!nested.aux_meshes.empty()) key.push_back(nested.aux_base);
+        auto add_mesh = [&](int mesh) {
+            key.push_back(static_cast<size_t>(mesh) < impl->triangle_meshes.size()
+                ? static_cast<unsigned long long>(impl->triangle_meshes[static_cast<size_t>(mesh)].gas_handle) : 0ull);
+        };
+        add_mesh(nested.root_mesh);
+        for (int mesh : nested.aux_meshes) add_mesh(mesh);
+
+        if (key != nested.built_key) {
+            // Build the replacement first: a failing build leaves the live sub-IASes as they were.
+            OptixTraversableHandle root = 0;
+            auto built = impl->buildNestedSubIAS(nested, root);
+            std::move(nested.sub_ias.begin(), nested.sub_ias.end(), std::back_inserter(impl->retired_sub_ias));
+            nested.sub_ias = std::move(built);
+            nested.root_handle = root;
+            nested.built_key = std::move(key);
+            impl->ias_dirty = true;
+        }
+        inst.gas_handle = nested.root_handle;  // a mesh update may have relinked it to a leaf GAS
+    }
+}
+
+int OptiXWrapper::addNestedInstance(
+    const nested_ias::Dag& dag,
+    const float* transform, float r, float g, float b, float a, float ior,
+    float roughness, float metallic, float specular, float emission,
+    int textureIndex, float film_thickness, float cauchy_a, float cauchy_b) {
+
+    const std::string error = nested_ias::validate(dag, impl->triangle_meshes.size());
+    if (!error.empty()) {
+        throw std::invalid_argument("nested instance: " + error);
+    }
+    if (impl->instances.size() >= impl->max_instances) {
+        OPTIX_LOG(ERROR) << "[OptiX][Nested] Maximum instances (" << impl->max_instances << ") reached"
+                         << std::endl;
+        return -1;
+    }
+
+    std::vector<int> meshes = nested_ias::leafMeshes(dag);
+    for (int mesh : meshes) {
+        const auto index = static_cast<size_t>(mesh);
+        if (impl->triangle_meshes[index].projection4d.face_count > 0) {
+            // Refitted every frame by updateMesh4DProjection, which would leave the sub-IASes'
+            // bounds stale.
+            throw std::invalid_argument("nested instance: leaf mesh " + std::to_string(mesh) +
+                " is a projected 4D mesh; leaves of a nested instance must be static");
+        }
+        if (!impl->triangle_meshes[index].gas_built) buildTriangleMeshGAS(index);
+        if (impl->triangle_meshes[index].gas_handle == 0) {
+            OPTIX_LOG(ERROR) << "[OptiX][Nested] GAS build failed for leaf mesh " << mesh << std::endl;
+            return -1;
+        }
+    }
+
+    Impl::NestedInstance nested;
+    nested.instance_index = impl->instances.size();
+    nested.dag = dag;
+    nested.root_mesh = meshes.front();
+    nested.aux_meshes.assign(meshes.begin() + 1, meshes.end());
+
+    // The instance's traversable is set when the IAS is built (refreshNestedInstances).
+    Impl::ObjectInstance inst;
+    inst.geometry_type = GEOMETRY_TYPE_TRIANGLE;
+    inst.gas_handle = 0;
+    std::memcpy(inst.transform, transform, 12 * sizeof(float));
+    inst.color[0] = r; inst.color[1] = g; inst.color[2] = b; inst.color[3] = a;
+    inst.ior = ior;
+    inst.roughness = roughness;
+    inst.metallic = metallic;
+    inst.specular = specular;
+    inst.emission = emission;
+    inst.film_thickness = film_thickness;
+    inst.cauchy_a = cauchy_a;
+    inst.cauchy_b = cauchy_b;
+    inst.geometry_data_index = -1;
+    inst.procedural_type = 0;
+    inst.procedural_scale = 1.0f;
+    inst.normal_texture_index = -1;
+    inst.roughness_texture_index = -1;
+    inst.image_texture_index = textureIndex;
+    inst.metallic_texture_index = -1;
+    inst.ao_texture_index = -1;
+    inst.height_texture_index = -1;
+    inst.active = true;
+    inst.mesh_index = static_cast<size_t>(nested.root_mesh);
+
+    const int instanceId = static_cast<int>(impl->instances.size());
+    impl->instances.push_back(inst);
+    impl->nested_instances.push_back(std::move(nested));
     impl->ias_dirty = true;
 
     if (!impl->use_ias) {
@@ -3526,6 +3781,11 @@ void OptiXWrapper::clearAllInstances() {
         freeChecked(reinterpret_cast<void*>(sub.d_instances_buffer), "sub_ias_buffers[].d_instances_buffer");
     }
     impl->sub_ias_buffers.clear();
+
+    // Free the sub-IASes of nested instances (lene/menger#210), live and retired
+    for (auto& nested : impl->nested_instances) releaseIASBuffers(nested.sub_ias);
+    impl->nested_instances.clear();
+    releaseIASBuffers(impl->retired_sub_ias);
 
     // Free triangle mesh GPU resources
     for (const auto& mesh : impl->triangle_meshes) {

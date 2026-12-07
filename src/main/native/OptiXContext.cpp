@@ -760,7 +760,7 @@ OptiXContext::GASBuildResult OptiXContext::buildTriangleGAS(
     triangle_input.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
 
     // Vertex buffer: positions only (OptiX needs just xyz for GAS)
-    // Vertex format is [px, py, pz, nx, ny, nz, (u, v)] = vertex_stride floats
+    // Vertex format is [px, py, pz, nx, ny, nz, (u, v, (a | r, g, b, a))] = vertex_stride floats
     // OptiX will read xyz at offset 0, then skip to next vertex at stride * sizeof(float)
     triangle_input.triangleArray.vertexBuffers = &d_vertices;
     triangle_input.triangleArray.numVertices = num_vertices;

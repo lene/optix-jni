@@ -59,6 +59,10 @@ public:
     int getCausticsIterations() const { return caustics_iterations; }
     float getCausticsInitialRadius() const { return caustics_initial_radius; }
     float getCausticsAlpha() const { return caustics_alpha; }
+    // Scale of the caustic radiance; a setting of its own so that setCaustics (and disabling
+    // caustics) does not reset it.
+    void setCausticsIntensity(float intensity) { caustics_intensity = intensity; }
+    float getCausticsIntensity() const { return caustics_intensity; }
 
     // Background color configuration
     void setBackgroundColor(float r, float g, float b) { bg_r = r; bg_g = g; bg_b = b; }
@@ -165,6 +169,7 @@ private:
     int caustics_iterations = RayTracingConstants::DEFAULT_CAUSTICS_ITERATIONS;
     float caustics_initial_radius = RayTracingConstants::DEFAULT_INITIAL_RADIUS;
     float caustics_alpha = RayTracingConstants::DEFAULT_PPM_ALPHA;
+    float caustics_intensity = RayTracingConstants::DEFAULT_CAUSTICS_INTENSITY;
 
     // Background color
     float bg_r = OptiXConstants::DEFAULT_BG_R;

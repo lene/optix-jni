@@ -143,9 +143,66 @@ finally
   renderer.dispose()
 ```
 
+### Nested instances from a DAG
+
+`addRecursiveIASSpongeInstance` points all 20 children of a level at one shared child.
+`addNestedInstance` builds a nested instance acceleration structure (IAS) from a DAG of distinct
+nodes and adds its root as one top-level instance. A node is a `Leaf` (a mesh from
+`addTriangleMesh`; leaves may use different meshes) or an `Inner` node (one 12-float row-major
+4x3 transform per child). Nodes come children first: a child's index is smaller than its parent's,
+so the graph cannot have a cycle. Each distinct node is built once, bottom-up, however many parents
+share it: a DAG with 42 nodes per level costs 42 sub-IASes per level, not 20^level.
+
+```scala
+import io.github.lene.optix.{Material, NestedChild, NestedNode}
+import menger.common.Color
+
+def at(x: Float) = Array(1f, 0f, 0f, x, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f)
+
+val full = renderer.addTriangleMesh(unitCube)           // two different leaf meshes
+val topOnly = renderer.addTriangleMesh(unitCubeTopFace)
+val nodes = Array[NestedNode](
+  NestedNode.Leaf(full),                                // 0
+  NestedNode.Leaf(topOnly),                             // 1
+  NestedNode.Inner(Array(NestedChild(0, at(-1f)), NestedChild(1, at(1f))))  // 2
+)
+val id = renderer.addNestedInstance(nodes, root = 2, transform = at(0f),
+  material = Material(Color(1f, 0.5f, 0.2f, 1f), ior = 1.0f))
+```
+
+The root must be an inner node at most 14 layers deep (the pipeline's traversal depth of 16 less
+the top-level IAS and the mesh GAS: the limit of a recursive sponge's level). Invalid input
+(a child that is not before its parent, an inner node without children, a transform that is not
+12 finite floats, a mesh that was not uploaded) is an `IllegalArgumentException`. The whole DAG is
+one instance with one `Material`: a hit on any leaf is shaded with it, and the vertices of the
+hit leaf's own mesh. The sub-IASes are built during the next render. Leaves must be static meshes:
+a projected 4D mesh (`setProjectedMesh`), which `updateMesh4DProjection` refits every frame, is
+rejected, as the refit would leave the sub-IASes' bounds stale.
+
 ### Alpha convention
 
 `alpha = 0.0` → fully transparent. `alpha = 1.0` → fully opaque.
+
+### Triangle mesh vertex formats
+
+A triangle mesh is interleaved floats per vertex; the native entry accepts these strides:
+
+| Stride | Layout | Notes |
+|---|---|---|
+| 6 | `pos(3) normal(3)` | no texture coordinates |
+| 8 | `pos(3) normal(3) uv(2)` | the usual format |
+| 9 | `pos(3) normal(3) uv(2) alpha(1)` | per-vertex alpha, used for fractional-level coverage |
+| 12 | `pos(3) normal(3) uv(2) r g b a` | per-vertex RGBA that multiplies the material |
+
+With stride 12 the RGBA is interpolated barycentrically, like normals and uvs. It multiplies the
+material colour (after the texture lookup) and the material alpha, so white opaque vertices render
+as stride 8 does. Alpha 0 is transparent and 1 opaque. It tints and fades the shading and the
+shadow the mesh casts. A caustic photon crossing a glass face is tinted by it and its absorption
+scaled by the alpha; the photon is not faded. Stride 12 is for static and CPU meshes
+(`setTriangleMesh`, `updateCpuTriangleMesh`, and a leaf of a nested instance); a 4D mesh projected
+on the GPU (`setProjectedMesh`) stays stride 8. Any other stride is rejected with an
+`IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts stride 12 from
+menger-common 0.4.2; `TriangleMeshData.withColours(mesh, rgba)` adds the per-vertex RGBA to a mesh.
 
 ### OptiX denoiser
 
@@ -203,6 +260,17 @@ equirectangular map without a GPU or the native library: its direction, the half
 that holds it, its irradiance, the intensity and colour of the directional light that replaces it,
 and the share of the map's power it carries. `envmap.RadianceHdr` is the Radiance reader it uses,
 which decodes bit for bit as the native loader does.
+
+### Caustics intensity
+
+`setCausticsIntensity(i)` scales the radiance of the caustics alone, for a scene that wants more
+or less caustic than the physical one (`i` in (0, 100], default 1; an intensity of 2 adds twice the
+radiance, 0.5 half of it). More photons make the caustic smoother, not brighter. The scale applies
+to the radiance, before the tone map, and the image is clamped after it: without tone mapping (the
+default) the displayed value is scaled too, and where the caustic is already past white a higher
+intensity widens the saturated core instead of brightening it. Under Reinhard or ACES the displayed
+value is not scaled by the factor, those curves compress it. It survives `setCaustics` and
+`disableCaustics`, and is forgotten by `reinitialize` like every other setting.
 
 ---
 

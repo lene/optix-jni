@@ -10,6 +10,7 @@
 // Shared data structures for OptiX shaders (used by both C++ and CUDA code)
 #include "OptiXData.h"
 #include "ICausticsRenderer.h"
+#include "NestedDag.h"
 
 /**
  * C++ wrapper for OptiX ray tracing context and rendering.
@@ -38,7 +39,7 @@ public:
         unsigned int num_vertices,
         const unsigned int* indices,  // 3 indices per triangle
         unsigned int num_triangles,
-        unsigned int vertex_stride    // 6 (no UV) or 8 (with UV) floats per vertex
+        unsigned int vertex_stride    // 6 (no UV), 8 (UV), 9 (UV + alpha) or 12 (UV + rgba) floats
     );
     void setTriangleMeshColor(float r, float g, float b, float a);
     void setTriangleMeshIOR(float ior);
@@ -155,6 +156,7 @@ public:
 
     // Caustics (Progressive Photon Mapping) configuration
     void setCaustics(bool enabled, int photonsPerIter, int iterations, float initialRadius, float alpha);
+    void setCausticsIntensity(float intensity);
 
     // Inject a caustics renderer (owned by caller — typically menger-geometry)
     void setCausticsRenderer(ICausticsRenderer* renderer);
@@ -280,6 +282,10 @@ public:
     bool isCustomGeometryType(int typeId) const;
     // Full IAS builds and in-place updates so far (optix-jni#66; for tests).
     void iasUpdateCounts(unsigned long& fullBuilds, unsigned long& inPlaceUpdates) const;
+    // Sub-IASes of nested instances (for tests): built so far, held by live nested instances, held
+    // as replaced until the next IAS build, and the device bytes of the last two.
+    void nestedSubIASStats(unsigned long& built, unsigned long& live, unsigned long& retired,
+                           unsigned long& heldBytes) const;
     // Set PBR material on any existing instance (built-in or custom-geometry). Custom
     // instances start with a white default; registrants (e.g. menger-geometry's 4D
     // fractals) call this so their shaders read colour/PBR via getInstanceMaterialPBR
@@ -373,6 +379,22 @@ public:
         int textureIndex = -1, float film_thickness = 0.0f, float cauchy_a = 0.0f, float cauchy_b = 0.0f
     );
 
+    // Nested IAS from a DAG of distinct nodes (lene/menger#210): one top-level instance whose
+    // traversable is the DAG's root. A leaf is an uploaded triangle mesh (any of them, so leaves
+    // may differ), an inner node an IAS with one transformed instance per child; each distinct
+    // node is built once, however many parents share it. The sub-IASes are (re)built inside
+    // render(), when the final instance ids are known, so removing other instances is safe.
+    // Throws std::invalid_argument if the DAG is invalid (see nested_ias::validate); returns -1
+    // on a native failure, as addRecursiveIASSpongeInstance does.
+    int addNestedInstance(
+        const nested_ias::Dag& dag,
+        const float* transform, float r, float g, float b, float a, float ior,
+        float roughness = MaterialDefaults::DEFAULT_ROUGHNESS,
+        float metallic = MaterialDefaults::DEFAULT_METALLIC,
+        float specular = MaterialDefaults::DEFAULT_SPECULAR, float emission = 0.0f,
+        int textureIndex = -1, float film_thickness = 0.0f, float cauchy_a = 0.0f, float cauchy_b = 0.0f
+    );
+
     void removeInstance(int instanceId);
     void clearAllInstances();
     int getInstanceCount() const;
@@ -395,6 +417,10 @@ private:
     void buildGeometryAccelerationStructure();
     void buildTriangleMeshGAS(size_t mesh_index);
     void buildIAS();              // Build Instance Acceleration Structure for multi-object scenes
+
+    // Builds (or keeps) the sub-IASes of every active nested instance for the instance ids the
+    // coming buildIAS assigns, and relinks each nested instance to its root.
+    void refreshNestedInstances();
 
     // Build a sub-IAS owning `num_transforms` instances, all pointing to `child_handle`,
     // each tagged with `inherited_instance_id` (so the leaf hit shader resolves to the

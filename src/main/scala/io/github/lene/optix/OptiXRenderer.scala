@@ -488,6 +488,28 @@ class OptiXRenderer
     initialRadius: Float,
     alpha: Float
   ): Unit
+  /** Scales the radiance of the caustics, leaving everything else as it is: 2 doubles the radiance a
+    * caustic adds to the image, 0.5 halves it. The default 1 is the physical caustic and renders
+    * bit-identically to a renderer that never called this. A setting of its own: it survives
+    * [[setCaustics]], [[disableCaustics]] and the rest of the caustics configuration, and is
+    * forgotten, like every setting, when the renderer is [[reinitialize]]d.
+    *
+    * The scale applies to the radiance, before the tone map, and the image is clamped after it.
+    * With no tone mapping (the default) the displayed value is therefore scaled too, up to white;
+    * past white a higher intensity widens the saturated core instead of brightening it. Under
+    * Reinhard or ACES the displayed value is not scaled by the factor: those curves compress it.
+    *
+    * @param intensity radiance factor in (0, 100]; use [[disableCaustics]] for none
+    * @throws IllegalArgumentException when `intensity` is NaN, below the smallest normal float
+    *         (zero, negative and subnormal included), or above 100
+    */
+  def setCausticsIntensity(intensity: Float): Unit =
+    require(
+      intensity >= java.lang.Float.MIN_NORMAL && intensity <= OptiXRenderer.MaxCausticsIntensity,
+      s"caustics intensity must be in (0, ${OptiXRenderer.MaxCausticsIntensity.toInt}], got $intensity")
+    setCausticsIntensityNative(intensity)
+
+  @native private def setCausticsIntensityNative(intensity: Float): Unit
   @native private[optix] def getCausticsStatsNative(): CausticsStats
   @native private[optix] def getHitPointStatsNative(): HitPointStats
 
@@ -656,6 +678,17 @@ class OptiXRenderer
     textureIndex: Int
   ): Int
 
+  @native private[optix] def addNestedInstanceNative(
+    leafMesh: Array[Int],
+    childOffsets: Array[Int],
+    children: Array[Int],
+    transforms: Array[Float],
+    root: Int,
+    transform: Array[Float],
+    material: Array[Float],
+    textureIndex: Int
+  ): Int
+
   /** Removes one IAS instance by id. Invalid ids are ignored by native code. */
   @native def removeInstance(instanceId: InstanceId): Unit
 
@@ -672,6 +705,11 @@ class OptiXRenderer
     * initialized: a test can tell an instance change that refits from one that rebuilds
     * (optix-jni#66). */
   @native private[optix] def iasUpdateCountsNative(): Array[Long]
+
+  /** `[sub-IASes of nested instances built so far, live, retired (replaced, kept until the next
+    * IAS build), device bytes held by live and retired]`, or `null` when not initialized: lets a
+    * test tell a rebuild from a reuse, and a leak from a clean free (lene/menger#210). */
+  @native private[optix] def nestedSubIASStatsNative(): Array[Long]
 
   /** Returns whether native rendering uses IAS instance mode. */
   @native def isIASMode(): Boolean
@@ -828,6 +866,9 @@ class OptiXRenderer
 /** Native-library loader and availability helpers for [[OptiXRenderer]]. */
 object OptiXRenderer extends LazyLogging:
   private val libraryName = "optixjni"
+
+  /** Upper bound of [[OptiXRenderer.setCausticsIntensity]]; `kMaxCausticsIntensity` in JniChecks.h. */
+  private[optix] val MaxCausticsIntensity: Float = 100f
 
   // liboptixjni.so via the shared NativeLibrary loader, then extract the bundled
   // PTX (optix-jni-specific); both must succeed for the renderer to be usable.

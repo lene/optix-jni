@@ -7,10 +7,12 @@
 #include "include/AllocationFaults.h"
 #include <iostream>
 #include "include/OptixLogging.h"
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <stdexcept>
 #include <vector>
 
 /**
@@ -769,6 +771,34 @@ JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_setCaustics(
     JNI_CATCH_UNKNOWN_THROW
 }
 
+JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_setCausticsIntensityNative(
+    JNIEnv* env, jobject obj, jfloat intensity) {
+    try {
+        LifecycleShared lifecycle(g_lifecycle);
+        OptiXWrapper* wrapper = liveWrapper(env, obj);
+        // (0, max]: an intensity of 0 is "caustics off", which setCaustics says. The lower end is
+        // the smallest normal float, as in Scala; its own message, as requireRange would print
+        // the bound as 0.000000.
+        if (wrapper != nullptr) {
+            if (intensity >= std::numeric_limits<float>::min() &&
+                intensity <= jni_checks::kMaxCausticsIntensity) {  // false for NaN as well
+                wrapper->setCausticsIntensity(intensity);
+            } else {
+                // %g, not std::to_string: a subnormal would print as 0.000000.
+                char got[32];
+                std::snprintf(got, sizeof(got), "%g", static_cast<double>(intensity));
+                jni_checks::throwIllegalArgument(env, "caustics intensity must be in (0, " +
+                    std::to_string(static_cast<int>(jni_checks::kMaxCausticsIntensity)) +
+                    "], got " + got);
+            }
+        }
+    } catch (const std::exception& e) {
+        OPTIX_LOG(ERROR) << "[JNI] Error in setCausticsIntensity: " << e.what() << std::endl;
+        throwOptiXFailure(env, e);
+    }
+    JNI_CATCH_UNKNOWN_THROW
+}
+
 JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_clearPlanesNative(
     JNIEnv* env, jobject obj) {
     try {
@@ -878,7 +908,8 @@ JNIEXPORT void JNICALL Java_io_github_lene_optix_OptiXRenderer_addPlaneCheckerCo
  * @param numVertices Number of vertices
  * @param indices Triangle indices array (3 per triangle, as unsigned ints)
  * @param numTriangles Number of triangles
- * @param vertexStride Floats per vertex (6 for pos+normal, 8 for pos+normal+uv, 9 for pos+normal+uv+alpha)
+ * @param vertexStride Floats per vertex (6 for pos+normal, 8 for pos+normal+uv, 9 for
+ *        pos+normal+uv+alpha, 12 for pos+normal+uv+rgba)
  * @return the new mesh's index (>= 0), or -1 on native failure
  */
 JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_setTriangleMeshNative(
@@ -900,14 +931,9 @@ JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_setTriangleMeshNa
             return -1;
         }
 
-        // Validate vertex stride (6, 8, or 9)
-        if (vertexStride != 6 && vertexStride != 8 && vertexStride != 9) {
-            throwException(env, "java/lang/IllegalArgumentException", "vertexStride must be 6, 8, or 9");
-            return -1;
-        }
-
         // Null, length and size checks in 64 bits (optix-jni#68, #69).
-        if (!jni_checks::requireLength(env, vertices, "vertices", {numVertices, vertexStride},
+        if (!jni_checks::requireVertexStride(env, vertexStride) ||
+            !jni_checks::requireLength(env, vertices, "vertices", {numVertices, vertexStride},
                                        "numVertices * vertexStride") ||
             !jni_checks::requireLength(env, indices, "indices", {numTriangles, 3},
                                        "numTriangles * 3")) {
@@ -1986,6 +2012,71 @@ JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_addRecursiveIASSp
 }
 
 /**
+ * Add a nested IAS instance built from a DAG of distinct nodes (lene/menger#210). The DAG is flat
+ * (see NestedDag.h): leafMesh[n], childOffsets[n+1], children[m], transforms[12*m]. An invalid
+ * DAG is an IllegalArgumentException naming the problem. Returns instance ID (>= 0) on success,
+ * -1 on failure.
+ */
+JNIEXPORT jint JNICALL Java_io_github_lene_optix_OptiXRenderer_addNestedInstanceNative(
+    JNIEnv* env, jobject obj,
+    jintArray leafMesh, jintArray childOffsets, jintArray children, jfloatArray dagTransforms,
+    jint root, jfloatArray transform, jfloatArray material, jint textureIndex) {
+    try {
+        LifecycleShared lifecycle(g_lifecycle);
+        OptiXWrapper* wrapper = liveWrapper(env, obj);
+        if (wrapper == nullptr) {
+            return -1;
+        }
+
+        // Null-checked first: GetArrayLength(null) aborts the JVM (optix-jni#69).
+        if (!jni_checks::requireNonNull(env, leafMesh, "leafMesh")
+            || !jni_checks::requireNonNull(env, childOffsets, "childOffsets")
+            || !jni_checks::requireNonNull(env, children, "children")
+            || !jni_checks::requireNonNull(env, dagTransforms, "transforms")) {
+            return -1;
+        }
+        if (!jni_checks::requireLength(env, transform, "transform", {12}, "12 (a 4x3 matrix)")) {
+            return -1;
+        }
+        MaterialPayload mat;
+        if (!readMaterialPayload(env, material, mat)) {
+            return -1;
+        }
+
+        nested_ias::Dag dag;
+        dag.root = root;
+        dag.leaf_mesh.resize(static_cast<size_t>(env->GetArrayLength(leafMesh)));
+        dag.child_offsets.resize(static_cast<size_t>(env->GetArrayLength(childOffsets)));
+        dag.children.resize(static_cast<size_t>(env->GetArrayLength(children)));
+        dag.transforms.resize(static_cast<size_t>(env->GetArrayLength(dagTransforms)));
+        env->GetIntArrayRegion(leafMesh, 0, static_cast<jsize>(dag.leaf_mesh.size()), dag.leaf_mesh.data());
+        env->GetIntArrayRegion(childOffsets, 0, static_cast<jsize>(dag.child_offsets.size()),
+                               dag.child_offsets.data());
+        env->GetIntArrayRegion(children, 0, static_cast<jsize>(dag.children.size()), dag.children.data());
+        env->GetFloatArrayRegion(dagTransforms, 0, static_cast<jsize>(dag.transforms.size()),
+                                 dag.transforms.data());
+
+        float transformArr[12];
+        env->GetFloatArrayRegion(transform, 0, 12, transformArr);
+
+        return wrapper->addNestedInstance(
+            dag, transformArr, mat.r, mat.g, mat.b, mat.a, mat.ior,
+            mat.roughness, mat.metallic, mat.specular, mat.emission, textureIndex,
+            mat.film_thickness, mat.cauchy_a, mat.cauchy_b
+        );
+
+    } catch (const std::invalid_argument& e) {
+        jni_checks::throwIllegalArgument(env, e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        OPTIX_LOG(ERROR) << "[JNI] Error in addNestedInstance: " << e.what() << std::endl;
+        throwOptiXFailure(env, e);
+        return -1;
+    }
+    JNI_CATCH_UNKNOWN_THROW_RET(-1)
+}
+
+/**
  * Add a cylinder instance to the scene.
  * @param p0_x/y/z Start point coordinates
  * @param p1_x/y/z End point coordinates
@@ -2261,6 +2352,31 @@ JNIEXPORT jlongArray JNICALL Java_io_github_lene_optix_OptiXRenderer_iasUpdateCo
         return result;
     } catch (const std::exception& e) {
         OPTIX_LOG(ERROR) << "[JNI] Error in iasUpdateCounts: " << e.what() << std::endl;
+        return nullptr;
+    }
+    JNI_CATCH_UNKNOWN_LOG_RET(nullptr)
+}
+
+/**
+ * [sub-IASes of nested instances built so far, live, retired, bytes held by live and retired]
+ * (lene/menger#210), for tests; null if the renderer is not initialized.
+ */
+JNIEXPORT jlongArray JNICALL Java_io_github_lene_optix_OptiXRenderer_nestedSubIASStatsNative(
+    JNIEnv* env, jobject obj) {
+    try {
+        LifecycleShared lifecycle(g_lifecycle);
+        const OptiXWrapper* wrapper = getWrapper(env, obj);
+        if (wrapper == nullptr) return nullptr;
+        unsigned long built = 0, live = 0, retired = 0, bytes = 0;
+        wrapper->nestedSubIASStats(built, live, retired, bytes);
+        jlongArray result = env->NewLongArray(4);
+        if (result == nullptr) return nullptr;
+        const jlong values[4] = {static_cast<jlong>(built), static_cast<jlong>(live),
+                                 static_cast<jlong>(retired), static_cast<jlong>(bytes)};
+        env->SetLongArrayRegion(result, 0, 4, values);
+        return result;
+    } catch (const std::exception& e) {
+        OPTIX_LOG(ERROR) << "[JNI] Error in nestedSubIASStats: " << e.what() << std::endl;
         return nullptr;
     }
     JNI_CATCH_UNKNOWN_LOG_RET(nullptr)

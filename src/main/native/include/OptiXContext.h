@@ -122,7 +122,7 @@ public:
     // Build GAS for triangle mesh
     // Vertices: device pointer to interleaved vertex data (vertex_stride floats per vertex)
     // Indices: device pointer to triangle indices (3 unsigned ints per triangle)
-    // vertex_stride: floats per vertex (6 for pos+normal, 8 for pos+normal+uv)
+    // vertex_stride: floats per vertex (6 pos+normal, 8 +uv, 9 +alpha, 12 +rgba)
     GASBuildResult buildTriangleGAS(
         CUdeviceptr d_vertices,
         unsigned int num_vertices,
