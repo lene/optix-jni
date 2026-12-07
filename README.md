@@ -196,10 +196,13 @@ A triangle mesh is interleaved floats per vertex; the native entry accepts these
 
 With stride 12 the RGBA is interpolated barycentrically, like normals and uvs. It multiplies the
 material colour (after the texture lookup) and the material alpha, so white opaque vertices render
-as stride 8 does. Alpha 0 is transparent and 1 opaque. It tints and fades the shading, the glass
-absorption, the shadow the mesh casts and the caustic photons that cross it. Any other stride is
-rejected with an `IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts
-stride 12 once menger-common's `TriangleMeshData` does.
+as stride 8 does. Alpha 0 is transparent and 1 opaque. It tints and fades the shading and the
+shadow the mesh casts. A caustic photon crossing a glass face is tinted by it and its absorption
+scaled by the alpha; the photon is not faded. Stride 12 is for static and CPU meshes
+(`setTriangleMesh`, `updateCpuTriangleMesh`, and a leaf of a nested instance); a 4D mesh projected
+on the GPU (`setProjectedMesh`) stays stride 8. Any other stride is rejected with an
+`IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts stride 12 once
+menger-common's `TriangleMeshData` does.
 
 ### OptiX denoiser
 

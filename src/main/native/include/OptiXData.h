@@ -329,6 +329,7 @@ constexpr unsigned int VERTEX_STRIDE_WITH_RGBA = 12;
 // Float offsets within a vertex (alpha: stride 9; rgba: stride 12)
 constexpr unsigned int VERTEX_OFFSET_ALPHA = 8;
 constexpr unsigned int VERTEX_OFFSET_RGBA = 8;
+
 // Light source types
 enum class LightType {
     DIRECTIONAL = 0,  // Parallel rays from infinity (sun-like), no distance attenuation

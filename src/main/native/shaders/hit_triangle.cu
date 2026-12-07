@@ -430,8 +430,12 @@ extern "C" __global__ void __closesthit__triangle() {
     const bool has_vertex_alpha_channel = active_vertex_stride == VERTEX_STRIDE_WITH_ALPHA
         || active_vertex_stride == VERTEX_STRIDE_WITH_RGBA;
     const bool is_opaque_material = mesh_alpha >= ALPHA_FULLY_OPAQUE_THRESHOLD;
-    // Legacy alpha-as-coverage: vertex alpha, or a non-refractive IAS instance's material alpha.
-    const float alpha_coverage = has_vertex_alpha_channel ? geom.vertex_alpha
+    // Legacy alpha-as-coverage: the stride-9 vertex alpha, or a non-refractive IAS instance's
+    // material alpha. A stride-12 mesh multiplies the material alpha, so its coverage is
+    // mesh_alpha (material alpha x vertex alpha), as for a stride-8 mesh of that material alpha.
+    const bool has_vertex_rgba = active_vertex_stride == VERTEX_STRIDE_WITH_RGBA;
+    const float alpha_coverage = has_vertex_rgba ? mesh_alpha
+        : has_vertex_alpha_channel ? geom.vertex_alpha
         : (params.use_ias ? mesh_alpha : 1.0f);
     const float coverage_alpha = alpha_coverage * instance_coverage;
     const bool use_coverage_blend = coverage_alpha < ALPHA_FULLY_OPAQUE_THRESHOLD

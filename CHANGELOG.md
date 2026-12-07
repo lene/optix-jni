@@ -28,10 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Triangle meshes accept vertex stride 12, `pos(3) normal(3) uv(2) r g b a`: a per-vertex RGBA,
   interpolated barycentrically, that multiplies the material's colour (after the texture lookup)
   and alpha (lene/menger#192). Alpha 0 is transparent, 1 opaque. It applies to the camera
-  shading, glass absorption, the shadow rays and the caustic photons. Strides 6, 8 and 9 render
-  bit-identically to before; any other stride is still rejected. The native entry takes it now;
-  the public `addTriangleMesh(TriangleMeshData)` takes it once menger-common's `TriangleMeshData`
-  does.
+  shading and the shadow rays; a caustic photon crossing a glass face is tinted by it and has its
+  absorption scaled by the alpha (it is not faded). It is for static and CPU meshes, including
+  leaves of a nested instance; 4D meshes projected on the GPU stay stride 8. A stride-8 mesh
+  renders bit-identically to before (verified by the SHA of a render against the build without
+  stride 12); strides 6 and 9 run the same expressions as before (checked by reading, not by a
+  render). Any other stride is still rejected. The native entry takes it now; the public
+  `addTriangleMesh(TriangleMeshData)` takes it once menger-common's `TriangleMeshData` does.
 
 ### Fixed
 
