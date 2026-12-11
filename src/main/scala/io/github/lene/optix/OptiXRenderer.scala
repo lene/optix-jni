@@ -629,6 +629,12 @@ class OptiXRenderer
     vertexStride: Int
   ): Int
 
+  @native private[optix] def updateCpuTriangleMeshAttributesNative(
+    meshIndex: Int,
+    vertices: Array[Float], firstVertex: Int, vertexCount: Int,
+    vertexStride: Int
+  ): Int
+
   // ---- IAS instance @native declarations (called from OptiXMeshApi / OptiXPlaneApi) ----
   // Material crosses as a single packed float[] (see MaterialPayload) — one length-checked
   // array per entry instead of ~12 positional floats (Sprint 35 Task 3.1 / F2).

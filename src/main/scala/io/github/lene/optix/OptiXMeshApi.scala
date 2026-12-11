@@ -133,6 +133,38 @@ private[optix] trait OptiXMeshApi:
     )
     require(rc == 0, s"updateCpuTriangleMesh failed with code $rc (meshIndex=$meshIndex)")
 
+  /** Replaces the vertex attributes of a range of a CPU-uploaded mesh slot without rebuilding
+    * anything.
+    *
+    * Copies `vertices`, the `vertexCount` vertices from `firstVertex` on, into the slot's existing
+    * device buffer: the GAS, the IAS and the device pointers stay as they are and nothing is
+    * allocated, so a frame that only changes a per-vertex alpha or colour costs one copy of the
+    * vertices that changed instead of a GAS build and a second copy of the mesh on the GPU. The
+    * whole mesh is the range `0` to its vertex count. `vertices` holds exactly
+    * `vertexCount * vertexStride` floats. The positions (the first three floats of each vertex)
+    * and the indices must be those the slot was uploaded with, because the GAS is not refitted.
+    *
+    * Throws, with the mesh unchanged, when the slot is invalid or holds a GPU-projected mesh,
+    * when `vertexStride` is not the slot's, when the range is empty or does not lie in the mesh,
+    * or when `vertices` has another length.
+    */
+  def updateCpuTriangleMeshAttributes(
+    meshIndex: MeshSlot,
+    vertices: Array[Float],
+    firstVertex: Int,
+    vertexCount: Int,
+    vertexStride: Int
+  ): Unit =
+    val rc = updateCpuTriangleMeshAttributesNative(
+      meshIndex.value, vertices, firstVertex, vertexCount, vertexStride
+    )
+    require(
+      rc == 0,
+      s"updateCpuTriangleMeshAttributes failed with code $rc (meshIndex=$meshIndex): " +
+        "-1 invalid slot or GPU-projected mesh, -2 stride differs from the slot's or the " +
+        s"range [$firstVertex, ${firstVertex.toLong + vertexCount}) does not lie in the mesh"
+    )
+
   /** Sets the legacy single triangle-mesh RGBA color.
     *
     * @deprecated Use [[addTriangleMeshInstance]] with [[Material]] instead.
