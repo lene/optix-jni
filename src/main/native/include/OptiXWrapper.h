@@ -121,6 +121,22 @@ public:
         unsigned int vertex_stride
     );
 
+    // Attribute-only update of a CPU mesh: copies `vertex_count` vertices, the range starting at
+    // `first_vertex`, into the slot's existing vertex buffer. The GAS, the IAS and the device
+    // pointers stay as they are and nothing is allocated, so the caller must keep every vertex
+    // position (the GAS is not refitted) and the indices; normals, uvs and per-vertex alpha or
+    // colour may change. `vertices` holds exactly the range, `vertex_count * vertex_stride`
+    // floats, and `vertex_stride` must be the slot's. Returns 0 on success; -1 if mesh_index is
+    // out of range or the mesh is GPU-projected (4D); -2 if the stride differs or the range is
+    // empty or leaves the mesh (the mesh is unchanged).
+    int updateCpuTriangleMeshAttributes(
+        int mesh_index,
+        const float* vertices,
+        unsigned int first_vertex,
+        unsigned int vertex_count,
+        unsigned int vertex_stride
+    );
+
     // In-place endpoint/radius update for existing cylinder instances (edge-rendered 4D
     // objects rotating interactively): refits each cylinder's single-AABB GAS in place and
     // the IAS once, instead of clearAllInstances() + re-adding every edge. `p0`/`p1` hold

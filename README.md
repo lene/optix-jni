@@ -204,6 +204,15 @@ on the GPU (`setProjectedMesh`) stays stride 8. Any other stride is rejected wit
 `IllegalArgumentException`. The public `addTriangleMesh(TriangleMeshData)` accepts stride 12 from
 menger-common 0.4.2; `TriangleMeshData.withColours(mesh, rgba)` adds the per-vertex RGBA to a mesh.
 
+`updateCpuTriangleMeshAttributes(slot, vertices, firstVertex, vertexCount, vertexStride)` changes
+the attributes of a range of an uploaded CPU mesh (a per-vertex alpha or colour, normals, uvs)
+without a rebuild: `vertices` holds exactly the `vertexCount` vertices of the range, and they are
+copied into the slot's existing device buffer, so the acceleration structures and the device
+pointers stay valid and nothing is allocated. The vertex positions and the indices must stay
+unchanged, since the GAS is not refitted. A stride that is not the slot's, a range that leaves the
+mesh, an array of another length, an invalid slot and a projected 4D mesh are an
+`IllegalArgumentException`, with the mesh unchanged.
+
 ### OptiX denoiser
 
 Denoising is opt-in. `OptiXRenderer.setDenoisingEnabled(true)` renders the

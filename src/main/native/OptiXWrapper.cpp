@@ -1451,6 +1451,54 @@ int OptiXWrapper::updateCpuTriangleMesh(
     return 0;
 }
 
+int OptiXWrapper::updateCpuTriangleMeshAttributes(
+    int mesh_index,
+    const float* vertices,
+    unsigned int first_vertex,
+    unsigned int vertex_count,
+    unsigned int vertex_stride
+) {
+    if (mesh_index < 0
+        || static_cast<size_t>(mesh_index) >= impl->triangle_meshes.size()) {
+        OPTIX_LOG(ERROR)
+            << "[OptiX] updateCpuTriangleMeshAttributes: mesh_index "
+            << mesh_index << " out of range (have "
+            << impl->triangle_meshes.size() << " meshes)" << std::endl;
+        return -1;
+    }
+    const auto& mesh = impl->triangle_meshes[mesh_index];
+    if (mesh.projection4d.face_count > 0) {
+        OPTIX_LOG(ERROR)
+            << "[OptiX] updateCpuTriangleMeshAttributes: mesh_index "
+            << mesh_index
+            << " is a GPU-projected 4D mesh; use updateMesh4DProjection instead"
+            << std::endl;
+        return -1;
+    }
+    const uint64_t end_vertex = static_cast<uint64_t>(first_vertex) + vertex_count;
+    if (vertex_stride != mesh.vertex_stride || vertex_count == 0
+        || end_vertex > mesh.num_vertices) {
+        OPTIX_LOG(ERROR)
+            << "[OptiX] updateCpuTriangleMeshAttributes: mesh_index " << mesh_index
+            << " holds " << mesh.num_vertices << " vertices of stride " << mesh.vertex_stride
+            << ", got the range [" << first_vertex << ", " << end_vertex << ") of stride "
+            << vertex_stride << std::endl;
+        return -2;
+    }
+
+    // Nothing else holds a copy of the vertex data: the SBT hit-group record and the IAS
+    // instance materials hold d_vertices as a pointer, and the GAS was built from the positions,
+    // which the caller keeps. Copying into the existing buffer therefore leaves the pointers, the
+    // GAS handle, the IAS and the bounds valid, and allocates nothing. The synchronous copy on the
+    // default stream waits for the launches of an earlier render().
+    float* const buffer = reinterpret_cast<float*>(mesh.d_vertices);
+    float* const destination = buffer + static_cast<size_t>(first_vertex) * vertex_stride;
+    CUDA_CHECK(cudaMemcpy(destination, vertices,
+                          static_cast<size_t>(vertex_count) * vertex_stride * sizeof(float),
+                          cudaMemcpyHostToDevice));
+    return 0;
+}
+
 void OptiXWrapper::setTriangleMeshColor(float r, float g, float b, float a) {
     impl->scene.setTriangleMeshColor(r, g, b, a);
 }

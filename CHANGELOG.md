@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `OptiXRenderer.updateCpuTriangleMeshAttributes(slot, vertices, firstVertex, vertexCount,
+  vertexStride)` replaces the vertex attributes of a range of a CPU-uploaded mesh (a per-vertex
+  alpha or colour, normals, uvs) by copying them into the slot's existing device vertex buffer
+  (lene/optix-jni#143). The GAS, the IAS and the device pointers the hit programs read stay as
+  they are and nothing is allocated, where `updateCpuTriangleMesh` allocates a second copy of the
+  mesh and builds a new GAS: on 13.7M triangles a transient of about 1950 MiB and a GAS build per
+  call. Only the range crosses the JNI boundary, copied into a host buffer (0.3 ms for 2.6 MB)
+  before the upload, so a caller that changes a small part of a large mesh pays for that part;
+  the whole mesh is the range `0` to its vertex count.
+  The vertex positions and the indices must be those the slot was uploaded with, because the GAS
+  is not refitted. An invalid slot, a GPU-projected 4D mesh, a stride that is not the slot's, an
+  empty range or one that leaves the mesh, and an array of another length throw
+  `IllegalArgumentException` and leave the mesh unchanged. Rendering after the call equals a fresh
+  build with the same data, pixel for pixel. Binary compatible: new methods only.
+
 ## [0.5.10] - 2026-12-07
 
 ### Added
