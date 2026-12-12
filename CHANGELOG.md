@@ -5,17 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-
-- A scene with a curve keeps the nearest-hit path for its ambient-occlusion rays (lene/optix-jni#145).
-  OptiX's built-in curve intersector does not report every hit under
-  `OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT` that the same ray finds without it, so the first-hit
-  path changed images: menger's "curve open 4-point" (radius 0.75) differed in 44 of 30,000
-  pixels, a thin curve in 2. The other built-in primitives (sphere, triangle mesh, cylinder, cone,
-  plane) render byte-identically on both paths; `OcclusionRayFlagsIdentitySuite` checks each.
-
 ## [0.5.12] - 2026-12-12
 
 ### Changed
@@ -24,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   visible instance of the scene blocks all light, and keep `OPTIX_RAY_FLAG_NONE` (the nearest hit,
   the deterministic path of lene/optix-jni#121) as soon as one does not: a material alpha below
   1, an instance coverage below 1 (`setInstanceCoverage`), or a vertex alpha below 1 in a stride-12
-  mesh. The decision is made on the host for every launch (`OcclusionRays.h`) and passed as the
+  mesh, or an active visible curve (OptiX's built-in curve intersector misses hits under the flag
+  that the same ray finds without it; `OcclusionRayFlagsIdentitySuite` checks every built-in
+  primitive renders byte-identically on both paths). The decision is made on the host for every launch (`OcclusionRays.h`) and passed as the
   launch parameter `occlusion_terminate_on_first_hit`. With nothing to charge, every hit
   gives the same answer, so the first one ends the ray: images are byte-identical (lene/optix-jni#145).
   A custom-geometry intersection program (`registerCustomGeometry`) can read
