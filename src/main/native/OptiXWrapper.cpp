@@ -192,8 +192,9 @@ struct OptiXWrapper::Impl {
         unsigned int vertex_stride = 8;
 
         // Some vertex has an alpha that is not 1 (stride 12): occlusion rays then keep the nearest
-        // hit (OcclusionRays.h). A full upload sets it from the new vertices; an attribute update
-        // of a range can only raise it, so a mesh stays flagged once a translucent vertex was in it.
+        // hit (OcclusionRays.h). An upload, or an attribute update of the whole mesh, sets it from
+        // the new vertices; an update of a range can only raise it, since the host does not keep the
+        // vertices outside the range.
         bool has_vertex_alpha_below_one = false;
 
         // Object-space bounds of the vertices: the photon target of every instance of this mesh
@@ -369,35 +370,28 @@ struct OptiXWrapper::Impl {
     // Replaced sub-IASes: the live IAS may still point at them until the next build succeeds.
     std::vector<SubIASData> retired_sub_ias;
 
-    // One entry per instance a ray can hit (active and visible): what a shadow ray that hits it
-    // writes into its payload. The input of the occlusion-ray flag decision (OcclusionRays.h).
-    // Outside IAS mode the shadow programs read the sphere colour, whatever the geometry, so the
-    // sphere's and the triangle mesh's alpha both count, and any mesh may be the one that is hit.
-    std::vector<OcclusionRays::Occluder> shadowOccluders() const {
-        const bool any_mesh_vertex_alpha = std::any_of(
-            triangle_meshes.begin(), triangle_meshes.end(),
-            [](const TriangleMeshGPU& mesh) { return mesh.has_vertex_alpha_below_one; });
-        std::vector<OcclusionRays::Occluder> occluders;
-        if (!use_ias) {
-            occluders.push_back({scene.getSphere().color[3], 1.0f, any_mesh_vertex_alpha});
-            if (scene.hasTriangleMesh())
-                occluders.push_back({scene.getTriangleMesh().color[3], 1.0f, any_mesh_vertex_alpha});
-            return occluders;
+    // The scene state the occlusion-ray flag decision reads (OcclusionRays.h): one pass over the
+    // instances, one over the nested ones.
+    OcclusionRays::SceneInfo occlusionSceneInfo() const {
+        OcclusionRays::SceneInfo info;
+        info.use_ias = use_ias;
+        info.sphere_alpha = scene.getSphere().color[3];
+        info.has_triangle_mesh = scene.hasTriangleMesh();
+        info.triangle_mesh_alpha = scene.getTriangleMesh().color[3];
+        for (const TriangleMeshGPU& mesh : triangle_meshes)
+            info.mesh_vertex_alpha_below_one.push_back(mesh.has_vertex_alpha_below_one);
+        for (const ObjectInstance& inst : instances) {
+            OcclusionRays::InstanceInfo entry;
+            entry.active = inst.active;
+            entry.visible = inst.visible;
+            entry.alpha = inst.color[3];
+            entry.coverage = inst.coverage;
+            entry.mesh = inst.mesh_index < triangle_meshes.size() ? static_cast<int>(inst.mesh_index) : -1;
+            info.instances.push_back(std::move(entry));
         }
-        for (size_t i = 0; i < instances.size(); ++i) {
-            const ObjectInstance& inst = instances[i];
-            if (!inst.active || !inst.visible) continue;  // no ray hits it
-            bool vertex_alpha = inst.mesh_index < triangle_meshes.size()
-                && triangle_meshes[inst.mesh_index].has_vertex_alpha_below_one;
-            for (const NestedInstance& nested : nested_instances) {
-                if (nested.instance_index != i) continue;
-                for (int mesh : nested.aux_meshes)
-                    vertex_alpha = vertex_alpha
-                        || triangle_meshes[static_cast<size_t>(mesh)].has_vertex_alpha_below_one;
-            }
-            occluders.push_back({inst.color[3], inst.coverage, vertex_alpha});
-        }
-        return occluders;
+        for (const NestedInstance& nested : nested_instances)
+            info.instances[nested.instance_index].aux_meshes = nested.aux_meshes;
+        return info;
     }
 
     // The instance id whose material slot holds `mesh`'s buffers for this nested instance.
@@ -1537,8 +1531,13 @@ int OptiXWrapper::updateCpuTriangleMeshAttributes(
     CUDA_CHECK(cudaMemcpy(destination, vertices,
                           static_cast<size_t>(vertex_count) * vertex_stride * sizeof(float),
                           cudaMemcpyHostToDevice));
-    mesh.has_vertex_alpha_below_one = mesh.has_vertex_alpha_below_one
-        || OcclusionRays::hasVertexAlphaBelowOne(vertices, vertex_count, vertex_stride);
+    // A range may overwrite the only translucent vertices or add some, and the rest of the buffer is
+    // not on the host: only an update of the whole mesh can lower the flag.
+    const bool whole_mesh = first_vertex == 0 && vertex_count == mesh.num_vertices;
+    const bool range_has_alpha =
+        OcclusionRays::hasVertexAlphaBelowOne(vertices, vertex_count, vertex_stride);
+    mesh.has_vertex_alpha_below_one = range_has_alpha
+        || (!whole_mesh && mesh.has_vertex_alpha_below_one);
     return 0;
 }
 
@@ -2227,7 +2226,8 @@ void OptiXWrapper::render(int width, int height, unsigned char* output, RayStats
         params.ambient_ao_samples = impl->config.getAmbientAoSamples();
         params.ambient_ao_radius  = impl->config.getAmbientAoRadius();
         params.occlusion_terminate_on_first_hit =
-            params.ambient_ao_samples > 0 && !OcclusionRays::needsNearestHit(impl->shadowOccluders());
+            params.ambient_ao_samples > 0
+            && !OcclusionRays::needsNearestHit(OcclusionRays::occluders(impl->occlusionSceneInfo()));
         params.env_width         = impl->m_env_width;
         params.env_height        = impl->m_env_height;
         params.frame_seed_offset = 0u;   // overridden per-frame during accumulation

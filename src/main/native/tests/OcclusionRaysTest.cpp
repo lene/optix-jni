@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstddef>
 #include <limits>
 #include <vector>
 #include "../include/OcclusionRays.h"
@@ -73,4 +74,109 @@ TEST(OcclusionRaysTest, OnlyAStrideTwelveMeshCarriesAVertexAlphaTheShadowProgram
 
 TEST(OcclusionRaysTest, AMeshWithoutVerticesHasNoVertexAlpha) {
     EXPECT_FALSE(OcclusionRays::hasVertexAlphaBelowOne(nullptr, 0, kRgbaStride));
+}
+
+// ---- the scene state the decision reads (OcclusionRays::occluders) ----
+
+namespace {
+OcclusionRays::InstanceInfo instance(float alpha = 1.0f, float coverage = 1.0f, int mesh = -1) {
+    OcclusionRays::InstanceInfo info;
+    info.alpha = alpha;
+    info.coverage = coverage;
+    info.mesh = mesh;
+    return info;
+}
+
+bool sceneNeedsNearestHit(const OcclusionRays::SceneInfo& scene) {
+    return needsNearestHit(OcclusionRays::occluders(scene));
+}
+
+OcclusionRays::SceneInfo iasScene(std::vector<OcclusionRays::InstanceInfo> instances) {
+    OcclusionRays::SceneInfo scene;
+    scene.instances = std::move(instances);
+    return scene;
+}
+}  // namespace
+
+TEST(OcclusionRaysTest, AnIasSceneOfOpaqueInstancesMayTerminateOnTheFirstHit) {
+    EXPECT_FALSE(sceneNeedsNearestHit(iasScene({instance(), instance()})));
+}
+
+TEST(OcclusionRaysTest, ARemovedTransparentInstanceDoesNotCount) {
+    OcclusionRays::InstanceInfo removed = instance(0.5f);
+    removed.active = false;
+    EXPECT_FALSE(sceneNeedsNearestHit(iasScene({instance(), removed})));
+}
+
+TEST(OcclusionRaysTest, AHiddenTransparentInstanceDoesNotCount) {
+    OcclusionRays::InstanceInfo hidden = instance(0.5f);
+    hidden.visible = false;
+    EXPECT_FALSE(sceneNeedsNearestHit(iasScene({instance(), hidden})));
+}
+
+TEST(OcclusionRaysTest, AnInstanceOfAMeshWithVertexAlphaKeepsTheNearestHit) {
+    OcclusionRays::SceneInfo scene = iasScene({instance(), instance(1.0f, 1.0f, 1)});
+    scene.mesh_vertex_alpha_below_one = {false, true};
+    EXPECT_TRUE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, AMeshWithVertexAlphaNoInstanceUsesDoesNotCount) {
+    OcclusionRays::SceneInfo scene = iasScene({instance(1.0f, 1.0f, 0)});
+    scene.mesh_vertex_alpha_below_one = {false, true};
+    EXPECT_FALSE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, ANestedInstanceWithATranslucentAuxMeshKeepsTheNearestHit) {
+    OcclusionRays::InstanceInfo nested = instance(1.0f, 1.0f, 0);
+    nested.aux_meshes = {2};
+    OcclusionRays::SceneInfo scene = iasScene({nested});
+    scene.mesh_vertex_alpha_below_one = {false, false, true};
+    EXPECT_TRUE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, AMeshSlotOutsideTheKnownMeshesIsNotAVertexAlpha) {
+    OcclusionRays::SceneInfo scene = iasScene({instance(1.0f, 1.0f, 7)});
+    scene.mesh_vertex_alpha_below_one = {true};
+    EXPECT_FALSE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, WithoutAnIasTheSphereColourAlphaDecides) {
+    OcclusionRays::SceneInfo scene;
+    scene.use_ias = false;
+    EXPECT_FALSE(sceneNeedsNearestHit(scene));
+    scene.sphere_alpha = 0.5f;
+    EXPECT_TRUE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, WithoutAnIasTheTriangleMeshColourAlphaCountsOnlyWithAMesh) {
+    OcclusionRays::SceneInfo scene;
+    scene.use_ias = false;
+    scene.triangle_mesh_alpha = 0.5f;
+    EXPECT_FALSE(sceneNeedsNearestHit(scene));
+    scene.has_triangle_mesh = true;
+    EXPECT_TRUE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, WithoutAnIasAnyMeshWithVertexAlphaKeepsTheNearestHit) {
+    OcclusionRays::SceneInfo scene;
+    scene.use_ias = false;
+    scene.mesh_vertex_alpha_below_one = {false, true};
+    EXPECT_TRUE(sceneNeedsNearestHit(scene));
+}
+
+TEST(OcclusionRaysTest, InstancesAreIgnoredWithoutAnIas) {
+    OcclusionRays::SceneInfo scene = iasScene({instance(0.5f)});
+    scene.use_ias = false;
+    EXPECT_FALSE(sceneNeedsNearestHit(scene));
+}
+
+// The flag was added to the launch parameters without moving any other field or growing the
+// struct: optixLaunch fails when it passes more bytes than a module's variable declares
+// (optix_host.h, optixLaunch), and a custom-geometry module built against the earlier header
+// must keep working. It lives in the padding after the two shadow bools, before bg_r.
+TEST(OcclusionRaysTest, TheLaunchParameterFlagSitsInPaddingBeforeBackgroundColour) {
+    const size_t flag = offsetof(BaseParams, occlusion_terminate_on_first_hit);
+    EXPECT_GT(flag, offsetof(BaseParams, transparent_shadows_enabled));
+    EXPECT_LE(flag + sizeof(bool), offsetof(BaseParams, bg_r));
+    EXPECT_LE(offsetof(BaseParams, bg_r) - offsetof(BaseParams, transparent_shadows_enabled), 3u);
 }

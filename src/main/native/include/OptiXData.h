@@ -628,6 +628,13 @@ struct BaseParams {
     int   num_planes;           // Number of active planes (0 = no plane, show background)
     bool  shadows_enabled;             // Enable shadow ray tracing
     bool  transparent_shadows_enabled; // Enable colored shadows through transparent objects (Sprint 13.2)
+    // Ambient occlusion rays end at the first hit (OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT) instead
+    // of the nearest one when every occluder blocks all light (OcclusionRays.h, optix-jni#145).
+    // Zero (nearest hit) is the safe path. It sits in the padding after the two bools above, so
+    // neither the offset of any other field nor sizeof(BaseParams) changed: optixLaunch fails
+    // when it passes more bytes than a module's launch-parameter variable declares, and a custom
+    // module built against the earlier header must keep working (OcclusionRaysTest pins this).
+    bool  occlusion_terminate_on_first_hit;
     float bg_r, bg_g, bg_b;    // Background color (overrides MissData SBT)
     bool                env_map_enabled;   // true = sample equirectangular env map
     cudaTextureObject_t env_map_texture;   // equirectangular HDR texture object
@@ -688,12 +695,6 @@ struct BaseParams {
     // Fog / depth cue
     float fog_density;     // 0.0 = no fog; exponential: exp(-fog_density * t)
     float fog_r, fog_g, fog_b;  // Fog color [0,1]
-
-    // Ambient occlusion rays end at the first hit (OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT) instead
-    // of the nearest one when every occluder blocks all light (OcclusionRays.h, optix-jni#145).
-    // Last, and false (nearest hit, the safe path) when zero, so a module compiled against an
-    // earlier layout of this struct reads every field it knew at the same offset.
-    bool  occlusion_terminate_on_first_hit;
 };
 
 // Ray generation shader data (camera)

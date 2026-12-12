@@ -36,11 +36,56 @@ inline bool blocksAllLight(const Occluder& occluder) {
     return occluder.alpha == 1.0f && occluder.coverage == 1.0f && !occluder.vertex_alpha_below_one;
 }
 
+/** An IAS instance as far as its shadow payload goes. */
+struct InstanceInfo {
+    bool  active = true;           // false: removed, no ray hits it
+    bool  visible = true;          // false: kept in the IAS, but masked out of every ray
+    float alpha = 1.0f;
+    float coverage = 1.0f;
+    int   mesh = -1;               // slot of its triangle mesh, -1 for none
+    std::vector<int> aux_meshes;   // the further meshes of a nested instance
+};
+
+/** The scene state the decision reads, so it can be built and tested without a GPU. */
+struct SceneInfo {
+    bool  use_ias = true;
+    float sphere_alpha = 1.0f;         // outside IAS mode the shadow programs read the sphere colour
+    bool  has_triangle_mesh = false;   // outside IAS mode: the single triangle mesh
+    float triangle_mesh_alpha = 1.0f;
+    std::vector<bool> mesh_vertex_alpha_below_one;  // per mesh slot
+    std::vector<InstanceInfo> instances;
+};
+
+/**
+ * One occluder per thing a shadow ray can hit. Outside IAS mode the shadow programs read the
+ * sphere colour whatever the geometry, so the sphere's and the triangle mesh's alpha both count,
+ * and any mesh may be the one that is hit.
+ */
+inline std::vector<Occluder> occluders(const SceneInfo& scene) {
+    const auto& flags = scene.mesh_vertex_alpha_below_one;
+    const auto flagged = [&flags](int mesh) {
+        return mesh >= 0 && static_cast<size_t>(mesh) < flags.size() && flags[static_cast<size_t>(mesh)];
+    };
+    std::vector<Occluder> result;
+    if (!scene.use_ias) {
+        const bool any_mesh = std::find(flags.begin(), flags.end(), true) != flags.end();
+        result.push_back({scene.sphere_alpha, 1.0f, any_mesh});
+        if (scene.has_triangle_mesh) result.push_back({scene.triangle_mesh_alpha, 1.0f, any_mesh});
+        return result;
+    }
+    for (const InstanceInfo& inst : scene.instances) {
+        if (!inst.active || !inst.visible) continue;
+        const bool vertex_alpha = flagged(inst.mesh)
+            || std::any_of(inst.aux_meshes.begin(), inst.aux_meshes.end(), flagged);
+        result.push_back({inst.alpha, inst.coverage, vertex_alpha});
+    }
+    return result;
+}
+
 /** True if some occluder can be charged less than full, so occlusion rays must find the nearest hit. */
 inline bool needsNearestHit(const std::vector<Occluder>& occluders) {
     return !std::all_of(occluders.begin(), occluders.end(), blocksAllLight);
 }
-
 /**
  * Whether a mesh has a vertex whose alpha is not exactly 1. Only the stride-12 RGBA layout
  * carries an alpha the shadow programs read (currentVertexRgba); the stride-9 alpha is not

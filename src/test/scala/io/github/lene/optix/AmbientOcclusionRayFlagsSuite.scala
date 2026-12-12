@@ -63,13 +63,15 @@ class AmbientOcclusionRayFlagsSuite extends AnyFlatSpec with Matchers with Rende
   private val opaque = Material.matte(Color(0.5f, 0.5f, 0.5f))
 
   // A quad in the xy plane, stride 12: position, normal, uv, rgba. One corner is half transparent.
-  private def quadWithVertexAlpha: TriangleMeshData =
+  private def quadVertices(cornerAlpha: Float): Array[Float] =
     def corner(x: Float, y: Float, alpha: Float) =
       Array(x, y, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f, alpha)
-    TriangleMeshData(
-      corner(-1f, -1f, 1f) ++ corner(1f, -1f, 1f) ++ corner(1f, 1f, 0.5f) ++ corner(-1f, 1f, 1f),
-      Array(0, 1, 2, 0, 2, 3),
-      12)
+    corner(-1f, -1f, 1f) ++ corner(1f, -1f, 1f) ++ corner(1f, 1f, cornerAlpha) ++ corner(-1f, 1f, 1f)
+
+  private def quadWithVertexAlpha: TriangleMeshData =
+    TriangleMeshData(quadVertices(0.5f), Array(0, 1, 2, 0, 2, 3), 12)
+
+  private val belowTheFloorTransform = Array(1f, 0f, 0f, 0f, 0f, 1f, 0f, -3f, 0f, 0f, 1f, 0f)
 
   private def render(): Array[Byte] = renderer.renderWithStats(imageSize).get().image
 
@@ -133,8 +135,36 @@ class AmbientOcclusionRayFlagsSuite extends AnyFlatSpec with Matchers with Rende
     renderer.clearAllInstances()
     floorScene(withProbe = true)
     val _ = renderer.addTriangleMesh(quadWithVertexAlpha)
-    val _ = renderer.addTriangleMeshInstance(Array(1f, 0f, 0f, 0f, 0f, 1f, 0f, -3f, 0f, 0f, 1f, 0f), opaque)
+    val _ = renderer.addTriangleMeshInstance(belowTheFloorTransform, opaque)
     patchMean(render()) should be < open - noticeableDarkening
+
+  they should "return to the first hit once a whole-mesh attribute update leaves no vertex partly transparent" in:
+    val open = openFloor()
+    renderer.clearAllInstances()
+    floorScene(withProbe = true)
+    val slot = renderer.addTriangleMesh(quadWithVertexAlpha)
+    val _ = renderer.addTriangleMeshInstance(belowTheFloorTransform, opaque)
+    patchMean(render()) should be < open - noticeableDarkening
+    renderer.updateCpuTriangleMeshAttributes(slot, quadVertices(1f), 0, 4, 12)
+    patchMean(render()) shouldBe open +- 0.5
+
+  they should "keep the nearest hit after an attribute update of a range that leaves the translucent vertex" in:
+    val open = openFloor()
+    renderer.clearAllInstances()
+    floorScene(withProbe = true)
+    val slot = renderer.addTriangleMesh(quadWithVertexAlpha)
+    val _ = renderer.addTriangleMeshInstance(belowTheFloorTransform, opaque)
+    renderer.updateCpuTriangleMeshAttributes(slot, quadVertices(0.5f).take(2 * 12), 0, 2, 12)
+    patchMean(render()) should be < open - noticeableDarkening
+
+  they should "return to the first hit once the transparent instance is removed" in:
+    val open = openFloor()
+    renderer.clearAllInstances()
+    floorScene(withProbe = true)
+    val sphere = renderer.addSphereInstance(belowTheFloor, translucent)
+    patchMean(render()) should be < open - noticeableDarkening
+    renderer.removeInstance(sphere)
+    patchMean(render()) shouldBe open +- 0.5
 
   "The occlusion rays after a transparent instance is made opaque" should "end at the first hit again" in:
     val open = openFloor()
