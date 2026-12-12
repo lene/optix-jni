@@ -325,6 +325,7 @@ if(BUILD_OPTIX_TESTS)
         tests/ContextLostTest.cpp  # sticky CUDA error latch (optix-jni#73), host-testable
         tests/AllocationFaultsTest.cpp  # allocation fault-injection counter, host-testable
         tests/NestedDagTest.cpp  # nested-IAS DAG validation and traversals (lene/menger#210), host-testable
+        tests/OcclusionRaysTest.cpp  # which scenes may end occlusion rays at the first hit (optix-jni#145), host-testable
         tests/optix_function_table.cpp  # Define optix function table for tests
         OptiXContext.cpp  # Need to compile OptiXContext again for tests
         HdrLoader.cpp  # Under test by HdrLoaderTest

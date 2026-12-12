@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.12] - 2026-12-12
+
+### Changed
+
+- Ambient-occlusion rays are traced with `OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT` when every
+  visible instance of the scene blocks all light, and keep `OPTIX_RAY_FLAG_NONE` (the nearest hit,
+  the deterministic path of lene/optix-jni#121) as soon as one does not: a material alpha below
+  1, an instance coverage below 1 (`setInstanceCoverage`), or a vertex alpha below 1 in a stride-12
+  mesh, or an active visible curve (OptiX's built-in curve intersector misses hits under the flag
+  that the same ray finds without it; `OcclusionRayFlagsIdentitySuite` checks every built-in
+  primitive renders byte-identically on both paths). The decision is made on the host for every launch (`OcclusionRays.h`) and passed as the
+  launch parameter `occlusion_terminate_on_first_hit`. With nothing to charge, every hit
+  gives the same answer, so the first one ends the ray: images are byte-identical (lene/optix-jni#145).
+  A custom-geometry intersection program (`registerCustomGeometry`) can read
+  `optixGetRayFlags()` and return early on `OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT`; its
+  hit programs still run for the accepted hit. Rays that go to a light (`traceShadowRay`) are
+  unchanged. No public API change. The new launch parameter sits in the padding after
+  `transparent_shadows_enabled`: no other field moved and `sizeof(BaseParams)` is unchanged, so a
+  custom-geometry module built against the earlier headers keeps working (`optixLaunch` is an
+  error only when it passes more bytes than a module's launch-parameter variable declares).
+  Consequence for a third-party custom shadow program: if it attenuates by anything other than the
+  instance's material alpha, coverage and mesh vertex alpha (what the decision reads), its result
+  becomes order-dependent under the first-hit flag whenever the rest of the scene is opaque. Its
+  transparency has to show in the instance's alpha, or the scene stays on the nearest-hit path.
+  `updateCpuTriangleMeshAttributes` of a range can only turn the vertex-alpha check on, since the
+  host keeps no copy of the other vertices; an update of the whole mesh recomputes it.
+
 ## [0.5.11] - 2026-12-11
 
 ### Added
@@ -1260,6 +1287,7 @@ correlation with the reference rose from 0.11 (broken) to 0.86 (> 0.8 target).
 - Initial public release as standalone GPU ray tracing library (Sprint 25/26)
 - Zero Menger-specific types — general-purpose OptiX JNI bindings
 
+[0.5.12]: https://github.com/lene/optix-jni/compare/0.5.11...0.5.12
 [0.5.11]: https://github.com/lene/optix-jni/compare/0.5.10...0.5.11
 [0.5.10]: https://github.com/lene/optix-jni/compare/0.5.9...0.5.10
 [0.5.9]: https://github.com/lene/optix-jni/compare/0.5.8...0.5.9
