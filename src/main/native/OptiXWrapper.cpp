@@ -386,6 +386,7 @@ struct OptiXWrapper::Impl {
             entry.visible = inst.visible;
             entry.alpha = inst.color[3];
             entry.coverage = inst.coverage;
+            entry.geometry_type = static_cast<int>(inst.geometry_type);
             entry.mesh = inst.mesh_index < triangle_meshes.size() ? static_cast<int>(inst.mesh_index) : -1;
             info.instances.push_back(std::move(entry));
         }

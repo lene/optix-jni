@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A scene with a curve keeps the nearest-hit path for its ambient-occlusion rays (lene/optix-jni#145).
+  OptiX's built-in curve intersector does not report every hit under
+  `OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT` that the same ray finds without it, so the first-hit
+  path changed images: menger's "curve open 4-point" (radius 0.75) differed in 44 of 30,000
+  pixels, a thin curve in 2. The other built-in primitives (sphere, triangle mesh, cylinder, cone,
+  plane) render byte-identically on both paths; `OcclusionRayFlagsIdentitySuite` checks each.
+
 ## [0.5.12] - 2026-12-12
 
 ### Changed

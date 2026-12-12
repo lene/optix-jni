@@ -22,6 +22,16 @@
  * "Blocks all light" means exactly what the shadow closest-hit programs write into the payload:
  * the material alpha times the instance coverage times (stride-12 meshes) the vertex alpha equal
  * 1.0. Anything else, including NaN, keeps the nearest-hit path.
+ *
+ * "Any hit gives the same answer" also needs the intersection to find the same hits whatever the
+ * flags: a ray that ends at the first hit must still find one wherever a nearest-hit ray does.
+ * OptiX's built-in curve intersector does not keep that promise. With TERMINATE_ON_FIRST_HIT it
+ * misses hits that the same ray finds without the flag (menger's "curve open 4-point", radius
+ * 0.75 around control points at +-0.6: 44 of 30,000 pixels; a thin curve differs too, by far
+ * fewer). The cause inside OptiX is not known; tmin and tmax were ruled out. So a scene with a
+ * curve keeps the nearest-hit path. The triangle, sphere, cylinder, cone and plane
+ * programs were checked the same way (OcclusionRayFlagsIdentitySuite): identical images. A custom
+ * geometry registered through the SPI is its registrant's to get right.
  */
 namespace OcclusionRays {
 
@@ -30,10 +40,17 @@ struct Occluder {
     float alpha = 1.0f;             // material alpha
     float coverage = 1.0f;          // setInstanceCoverage
     bool  vertex_alpha_below_one = false;  // a vertex of its mesh has alpha != 1 (stride 12)
+    bool  hits_depend_on_ray_flags = false;  // its intersector finds other hits under the flag
 };
 
 inline bool blocksAllLight(const Occluder& occluder) {
-    return occluder.alpha == 1.0f && occluder.coverage == 1.0f && !occluder.vertex_alpha_below_one;
+    return occluder.alpha == 1.0f && occluder.coverage == 1.0f && !occluder.vertex_alpha_below_one
+        && !occluder.hits_depend_on_ray_flags;
+}
+
+/** True for the geometry types whose intersector reports different hits under TERMINATE_ON_FIRST_HIT. */
+inline bool hitsDependOnRayFlags(int geometry_type) {
+    return geometry_type == GEOMETRY_TYPE_CURVE;
 }
 
 /** An IAS instance as far as its shadow payload goes. */
@@ -42,6 +59,7 @@ struct InstanceInfo {
     bool  visible = true;          // false: kept in the IAS, but masked out of every ray
     float alpha = 1.0f;
     float coverage = 1.0f;
+    int   geometry_type = GEOMETRY_TYPE_SPHERE;
     int   mesh = -1;               // slot of its triangle mesh, -1 for none
     std::vector<int> aux_meshes;   // the further meshes of a nested instance
 };
@@ -77,7 +95,8 @@ inline std::vector<Occluder> occluders(const SceneInfo& scene) {
         if (!inst.active || !inst.visible) continue;
         const bool vertex_alpha = flagged(inst.mesh)
             || std::any_of(inst.aux_meshes.begin(), inst.aux_meshes.end(), flagged);
-        result.push_back({inst.alpha, inst.coverage, vertex_alpha});
+        result.push_back({inst.alpha, inst.coverage, vertex_alpha,
+                          hitsDependOnRayFlags(inst.geometry_type)});
     }
     return result;
 }

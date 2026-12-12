@@ -102,6 +102,28 @@ TEST(OcclusionRaysTest, AnIasSceneOfOpaqueInstancesMayTerminateOnTheFirstHit) {
     EXPECT_FALSE(sceneNeedsNearestHit(iasScene({instance(), instance()})));
 }
 
+TEST(OcclusionRaysTest, ACurveInstanceKeepsTheNearestHit) {
+    OcclusionRays::InstanceInfo curve = instance();
+    curve.geometry_type = GEOMETRY_TYPE_CURVE;
+    EXPECT_TRUE(sceneNeedsNearestHit(iasScene({instance(), curve})));
+}
+
+TEST(OcclusionRaysTest, OnlyTheCurveIntersectorReportsOtherHitsUnderTheFlag) {
+    // The built-in types other than curves, checked on the GPU by OcclusionRayFlagsIdentitySuite.
+    for (int type : {GEOMETRY_TYPE_SPHERE, GEOMETRY_TYPE_TRIANGLE, GEOMETRY_TYPE_CYLINDER,
+                     GEOMETRY_TYPE_CONE, GEOMETRY_TYPE_PLANE}) {
+        EXPECT_FALSE(OcclusionRays::hitsDependOnRayFlags(type)) << "geometry type " << type;
+    }
+    EXPECT_TRUE(OcclusionRays::hitsDependOnRayFlags(GEOMETRY_TYPE_CURVE));
+}
+
+TEST(OcclusionRaysTest, ARemovedCurveDoesNotCount) {
+    OcclusionRays::InstanceInfo curve = instance();
+    curve.geometry_type = GEOMETRY_TYPE_CURVE;
+    curve.active = false;
+    EXPECT_FALSE(sceneNeedsNearestHit(iasScene({instance(), curve})));
+}
+
 TEST(OcclusionRaysTest, ARemovedTransparentInstanceDoesNotCount) {
     OcclusionRays::InstanceInfo removed = instance(0.5f);
     removed.active = false;

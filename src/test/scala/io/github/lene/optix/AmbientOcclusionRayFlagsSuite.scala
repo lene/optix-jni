@@ -122,6 +122,16 @@ class AmbientOcclusionRayFlagsSuite extends AnyFlatSpec with Matchers with Rende
     val _ = renderer.addSphereInstance(belowTheFloor, Material.Glass)
     patchMean(render()) should be < open - noticeableDarkening
 
+  they should "find the nearest hit in a scene with a curve, whose intersector reports other hits under the flag" in:
+    val open = openFloor()
+    renderer.clearAllInstances()
+    floorScene(withProbe = true)
+    val below = (_: Float) - 3f
+    val _ = renderer.addCurveInstance(
+      Array(-1f, below(0f), 0f, -0.3f, below(0.5f), 0f, 0.3f, below(0.5f), 0f, 1f, below(0f), 0f),
+      Array.fill(4)(0.1f), opaque)
+    patchMean(render()) should be < open - noticeableDarkening
+
   they should "find the nearest hit in a scene with a partly covered instance" in:
     val open = openFloor()
     renderer.clearAllInstances()
