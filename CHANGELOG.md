@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Ambient-occlusion rays are traced with `OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT` when every
+  visible instance of the scene blocks all light, and keep `OPTIX_RAY_FLAG_NONE` (the nearest hit,
+  the deterministic path of lene/optix-jni#121) as soon as one does not: a material alpha below
+  1, an instance coverage below 1 (`setInstanceCoverage`), or a vertex alpha below 1 in a stride-12
+  mesh. The decision is made on the host for every launch (`OcclusionRays.h`) and passed as the
+  last launch parameter, `occlusion_terminate_on_first_hit`. With nothing to charge, every hit
+  gives the same answer, so the first one ends the ray: images are byte-identical (lene/optix-jni#145).
+  A custom-geometry intersection program (`registerCustomGeometry`) can read
+  `optixGetRayFlags()` and return early on `OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT`; its
+  hit programs still run for the accepted hit. Rays that go to a light (`traceShadowRay`) are
+  unchanged. No public API change; the launch-parameter struct gained one trailing field.
+
 ## [0.5.11] - 2026-12-11
 
 ### Added

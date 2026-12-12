@@ -23,8 +23,8 @@ extern "C" {
     __constant__ BaseParams params;
 }
 
-// Object-space unit sphere (radius 0.5) at the origin.
-extern "C" __global__ void __intersection__spi_stub() {
+// Reports the hit of the object-space unit sphere (radius 0.5) at the origin, if the ray has one.
+static __device__ void reportUnitSphereHit() {
     const float3 orig = optixGetObjectRayOrigin();
     const float3 dir  = optixGetObjectRayDirection();
     const float radius = 0.5f;
@@ -39,6 +39,30 @@ extern "C" __global__ void __intersection__spi_stub() {
     if (t < tmin) t = -b + sq;
     if (t < tmin || t > tmax) return;
     optixReportIntersection(t, 0u);
+}
+
+// Object-space unit sphere (radius 0.5) at the origin.
+extern "C" __global__ void __intersection__spi_stub() {
+    reportUnitSphereHit();
+}
+
+// The same sphere, but invisible to a ray that carries TERMINATE_ON_FIRST_HIT: it lets a test see
+// from the image which flags a ray was traced with (optix-jni#145). A ray without the flag
+// (camera rays, direct-light shadow rays, an occlusion ray of a scene with a transparent
+// occluder) sees the sphere; one with it passes through.
+extern "C" __global__ void __intersection__spi_flag_probe() {
+    if ((optixGetRayFlags() & OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT) != 0u) return;
+    reportUnitSphereHit();
+}
+
+// Shadow hit group of the flag probe: any hit blocks the light entirely, as an opaque occluder's
+// shadow closest hit does (payloads 0-2 hold the attenuation, 1 = blocked).
+extern "C" __global__ void __anyhit__spi_shadow() {}
+
+extern "C" __global__ void __closesthit__spi_shadow() {
+    optixSetPayload_0(__float_as_uint(1.0f));
+    optixSetPayload_1(__float_as_uint(1.0f));
+    optixSetPayload_2(__float_as_uint(1.0f));
 }
 
 // Writes this instance's colour into the radiance payload. If the SPI supplied

@@ -688,6 +688,12 @@ struct BaseParams {
     // Fog / depth cue
     float fog_density;     // 0.0 = no fog; exponential: exp(-fog_density * t)
     float fog_r, fog_g, fog_b;  // Fog color [0,1]
+
+    // Ambient occlusion rays end at the first hit (OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT) instead
+    // of the nearest one when every occluder blocks all light (OcclusionRays.h, optix-jni#145).
+    // Last, and false (nearest hit, the safe path) when zero, so a module compiled against an
+    // earlier layout of this struct reads every field it knew at the same offset.
+    bool  occlusion_terminate_on_first_hit;
 };
 
 // Ray generation shader data (camera)

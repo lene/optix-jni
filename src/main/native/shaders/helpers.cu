@@ -748,15 +748,22 @@ static __device__ float3 iblCandidateLighting(
 
 // Visibility (0..1) of the sky within tmax along dir: a shadow ray, ended by the nearest opaque
 // hit; transparent hits attenuate it by their shadow attenuation.
-// Traced like traceShadowRay, without TERMINATE_ON_FIRST_HIT: that flag ends the ray at the first
-// opaque hit traversal happens to meet, not the nearest, so which transparent hits the any-hit
-// program has charged by then depends on the order the BVH is walked. A refitted IAS and a rebuilt
-// one walk it differently, and an object moved in place rendered differently from the same scene
-// built fresh (optix-jni#121).
+// Traced like traceShadowRay, without TERMINATE_ON_FIRST_HIT unless the host says every occluder
+// of the scene blocks all light (params.occlusion_terminate_on_first_hit, OcclusionRays.h): that
+// flag ends the ray at the first opaque hit traversal happens to meet, not the nearest, so which
+// transparent hits the any-hit program has charged by then depends on the order the BVH is walked.
+// A refitted IAS and a rebuilt one walk it differently, and an object moved in place rendered
+// differently from the same scene built fresh (optix-jni#121). With nothing transparent or partly
+// covered to charge, every hit gives the same answer and the first one saves the rest of the walk
+// (and lets a custom intersection program exit early: optix-jni#145).
+// The any-hit programs stay enabled: with transparent shadows on, they also decide which hits
+// count at all (back faces of a mesh, the exit of a sphere), and a custom primitive's may do more.
 static __device__ float traceOcclusionRay(const float3& origin, const float3& dir, float tmax) {
     unsigned int p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+    const unsigned int ray_flags = params.occlusion_terminate_on_first_hit
+        ? OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT : OPTIX_RAY_FLAG_NONE;
     optixTrace(params.handle, origin, dir, SHADOW_RAY_OFFSET, tmax, 0.0f, OptixVisibilityMask(255),
-               OPTIX_RAY_FLAG_NONE,
+               ray_flags,
                params.sbt_base_offset + SBTConstants::RAY_TYPE_SHADOW,
                SBTConstants::STRIDE_RAY_TYPES, SBTConstants::MISS_SHADOW, p0, p1, p2, p3);
     // Counted in the total only: these are not rays toward a light, and shadow_rays is zero
